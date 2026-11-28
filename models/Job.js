@@ -99,6 +99,13 @@ const jobSchema = new mongoose.Schema(
       type: Boolean,
       default: true,
     },
+    // True only for posts closed automatically because the employer's account was
+    // suspended. Lets reactivation reopen exactly those, and never one the
+    // employer had closed themselves.
+    closedBySuspension: {
+      type: Boolean,
+      default: false,
+    },
     isDeleted: {
       type: Boolean,
       default: false,

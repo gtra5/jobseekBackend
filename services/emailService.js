@@ -1,9 +1,24 @@
 /**
  * Email Service
- * Handles sending emails for verification, notifications, etc.
+ * Every transactional email voraq sends — welcome, job-match alerts, and
+ * application status updates — shares one branded layout (wrapEmail)
+ * below, so a user's inbox looks like it's all coming from the same
+ * product instead of each template inventing its own colors and copy.
+ *
+ * Note: OTP emails are NOT sent from here in production — the live path
+ * is services/otpService.js's own sendOTP method (it has its own
+ * transporter and template). sendOTPEmail below exists for the queue
+ * path in services/queueService.js, which is currently not wired up to
+ * the server. Both templates are kept on-brand regardless.
  */
 
 const nodemailer = require('nodemailer');
+
+const BRAND_NAME = 'voraq';
+const BRAND_COLOR = '#8332c4'; // matches --brand in the frontend's src/index.css
+const NAVY = '#12203b'; // matches --navy, used for the header band
+const { primaryFrontendUrl } = require('../config/origins');
+const FRONTEND_URL = primaryFrontendUrl();
 
 /**
  * Create email transporter
@@ -20,6 +35,28 @@ const createTransporter = () => {
   });
 };
 
+// Strips newlines from anything that ends up in an email header (subject,
+// etc.) so user-supplied text (a job title, a name) can't inject extra
+// SMTP headers.
+const sanitizeHeader = (str) => {
+  if (typeof str !== 'string') return str;
+  return str.replace(/[\r\n]/g, ' ').trim();
+};
+
+// Escapes text that gets interpolated into the HTML body itself (as
+// opposed to a header) — job titles, names, etc. are user-supplied and
+// must not be able to inject markup into an email we send on a user's
+// behalf.
+const escapeHtml = (str) => {
+  if (typeof str !== 'string') return str;
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+};
+
 /**
  * Send email
  * @param {Object} options - Email options
@@ -29,18 +66,12 @@ const sendEmail = async (options) => {
   try {
     const transporter = createTransporter();
 
-    // Sanitize user-provided input to prevent header injection
-    const sanitizeString = (str) => {
-      if (typeof str !== 'string') return str;
-      return str.replace(/[\r\n]/g, ' ').trim();
-    };
-
     const mailOptions = {
-      from: process.env.EMAIL_FROM || `"Jobseek" <${process.env.EMAIL_USER}>`,
+      from: process.env.EMAIL_FROM || `"${BRAND_NAME}" <${process.env.EMAIL_USER}>`,
       to: options.to,
-      subject: sanitizeString(options.subject),
+      subject: sanitizeHeader(options.subject),
       html: options.html,
-      text: options.text ? sanitizeString(options.text) : undefined,
+      text: options.text ? sanitizeHeader(options.text) : undefined,
     };
 
     const info = await transporter.sendMail(mailOptions);
@@ -53,77 +84,147 @@ const sendEmail = async (options) => {
 };
 
 /**
- * Send OTP email
- * @param {string} email - Recipient email
- * @param {string} otp - OTP code
- * @param {string} type - OTP type (email_verification, password_reset)
+ * Shared HTML shell every email below is built on. Keeping this in one
+ * place means a brand tweak (color, footer wording) happens once instead
+ * of being copy-pasted (and drifting) across every template — which is
+ * exactly how the previous version of this file ended up with a broken
+ * <style> block in one template and a different brand name ("Jobseek")
+ * than the rest of the product ("voraq").
+ * @param {Object} params
+ * @param {string} params.title - <title> and fallback heading context
+ * @param {string} [params.preheader] - hidden preview text in inbox lists
+ * @param {string} params.bodyHtml - inner content, already trusted/escaped HTML
  */
-const sendOTPEmail = async (email, otp, type) => {
-  const subject = type === 'email_verification' ? 'Verify Your Email' : 'Reset Your Password';
-  const html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>${subject}</title>
-      <style>
-        body {
-          font-family: Arial, sans-serif;
-          line-height: 1.6;
-          color: #333;
-          max-width: 600px;
-          margin: 0 auto;
-          padding: 20px;
-        }
-        .container {
-          background-color: #f9f9f9;
-          border-radius: 8px;
-          padding: 30px;
-          text-align: center;
-        }
-        .otp {
-          font-size: 32px;
-          font-weight: bold;
-          color: #4a90e2;
-          letter-spacing: 5px;
-          margin: 20px 0;
-        }
-        .button {
-          display: inline-block;
-          padding: 12px 24px;
-          background-color: #4a90e2;
-          color: white;
-          text-decoration: none;
-          border-radius: 4px;
-          margin-top: 20px;
-        }
-        .footer {
-          margin-top: 30px;
-          font-size: 12px;
-          color: #666;
-        }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <h2>${subject}</h2>
-        <p>Your verification code is:</p>
-        <div class="otp">${otp}</div>
-        <p>This code will expire in 10 minutes.</p>
-        <p>If you didn't request this code, please ignore this email.</p>
-        <div class="footer">
-          <p>&copy; ${new Date().getFullYear()} Jobseek. All rights reserved.</p>
+const wrapEmail = ({ title, preheader = '', bodyHtml }) => `
+  <!DOCTYPE html>
+  <html>
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${escapeHtml(title)}</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 0;
+        background-color: #f4f2f8;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+        color: #1f1430;
+      }
+      .wrapper { width: 100%; padding: 32px 16px; }
+      .card {
+        max-width: 560px;
+        margin: 0 auto;
+        background: #ffffff;
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid #e9e3f3;
+      }
+      .header { background-color: ${NAVY}; padding: 22px 32px; }
+      .header .logo {
+        color: #ffffff;
+        font-size: 19px;
+        font-weight: 700;
+        letter-spacing: -0.02em;
+        text-decoration: none;
+      }
+      .content { padding: 32px; }
+      .content h1 { font-size: 20px; line-height: 1.3; margin: 0 0 16px; color: #1f1430; }
+      .content p { font-size: 15px; line-height: 1.6; margin: 0 0 16px; color: #433a52; }
+      .otp-code {
+        font-size: 32px;
+        font-weight: 700;
+        letter-spacing: 8px;
+        color: ${BRAND_COLOR};
+        text-align: center;
+        background: #f6f1fb;
+        border-radius: 12px;
+        padding: 20px;
+        margin: 24px 0;
+      }
+      .button {
+        display: inline-block;
+        padding: 12px 28px;
+        background-color: ${BRAND_COLOR};
+        color: #ffffff !important;
+        text-decoration: none;
+        border-radius: 999px;
+        font-weight: 600;
+        font-size: 14px;
+      }
+      .status-badge {
+        display: inline-block;
+        padding: 6px 16px;
+        border-radius: 999px;
+        font-size: 13px;
+        font-weight: 600;
+        margin-bottom: 18px;
+      }
+      .details-card {
+        background: #f9f8fb;
+        border: 1px solid #ece7f4;
+        border-radius: 12px;
+        padding: 18px 20px;
+        margin: 20px 0;
+      }
+      .details-card p { margin: 0 0 12px; font-size: 14px; color: #1f1430; }
+      .details-card p:last-child { margin-bottom: 0; }
+      .details-card .label {
+        display: block;
+        color: #7a7189;
+        font-weight: 600;
+        font-size: 11px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-bottom: 2px;
+      }
+      .footer { padding: 24px 32px; text-align: center; }
+      .footer p { font-size: 12px; color: #8b8399; margin: 4px 0; }
+    </style>
+  </head>
+  <body>
+    <span style="display:none;max-height:0;overflow:hidden;opacity:0;">${escapeHtml(preheader)}</span>
+    <div class="wrapper">
+      <div class="card">
+        <div class="header"><span class="logo">${BRAND_NAME}</span></div>
+        <div class="content">
+          ${bodyHtml}
         </div>
       </div>
-    </body>
-    </html>
-  `;
+      <div class="footer">
+        <p>&copy; ${new Date().getFullYear()} ${BRAND_NAME}. All rights reserved.</p>
+      </div>
+    </div>
+  </body>
+  </html>
+`;
 
+const OTP_SUBJECTS = {
+  registration: 'Verify your email',
+  login: 'Your sign-in code',
+  password_reset: 'Reset your password',
+  email_verification: 'Verify your email',
+};
+
+/**
+ * Send OTP email. NOT the live path for real OTP delivery — see the file
+ * header note. Kept correct and on-brand for when/if the queue path is
+ * wired up.
+ * @param {string} email - Recipient email
+ * @param {string} otp - OTP code
+ * @param {string} type - registration | login | password_reset | email_verification
+ */
+const sendOTPEmail = async (email, otp, type) => {
+  const subject = OTP_SUBJECTS[type] || 'Your verification code';
+  const bodyHtml = `
+    <h1>${escapeHtml(subject)}</h1>
+    <p>Use the code below to continue. It expires in <strong>10 minutes</strong>.</p>
+    <div class="otp-code">${escapeHtml(otp)}</div>
+    <p>If you didn't request this, you can safely ignore this email — no changes have been made to your account.</p>
+  `;
   await sendEmail({
     to: email,
-    subject,
-    html,
+    subject: `${BRAND_NAME} — ${subject}`,
+    html: wrapEmail({ title: subject, preheader: `Your code is ${otp}`, bodyHtml }),
   });
 };
 
@@ -133,64 +234,146 @@ const sendOTPEmail = async (email, otp, type) => {
  * @param {string} name - Recipient name
  */
 const sendWelcomeEmail = async (email, name) => {
-  const html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Welcome to Jobseek</title>
-      <style>
-        body {
-          font-family: Arial, sans-serif;
-          line-height: 1.6;
-          color: #333;
-          max-width: 600px;
-          margin: 0 auto;
-          padding: 20px;
-        }
-        .container {
-          background-color: #f9f9f9;
-          border-radius: 8px;
-          padding: 30px;
-          text-align: center;
-        }
-        .button {
-          display: inline-block;
-          padding: 12px 24px;
-          background-color: #4a90e2;
-          color: white;
-          text-decoration: none;
-          border-radius: 4px;
-          margin-top: 20px;
-        }
-        .footer {
-          margin-top: 30px;
-          font-size: 12px;
-          color: #666;
-        }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <h2>Welcome to Jobseek!</h2>
-        <p>Hi ${name},</p>
-        <p>Thank you for joining Jobseek. We're excited to help you find your dream job or connect with talented candidates.</p>
-        <p>Please verify your email address to get started.</p>
-        <a href="${process.env.FRONTEND_URL}/verify-email" class="button">Verify Email</a>
-        <div class="footer">
-          <p>&copy; ${new Date().getFullYear()} Jobseek. All rights reserved.</p>
-        </div>
-      </div>
-    </body>
-    </html>
+  const safeName = escapeHtml(name || 'there');
+  const bodyHtml = `
+    <h1>Welcome to voraq, ${safeName}!</h1>
+    <p>We're glad you're here. voraq helps you discover roles that match what you're actually looking for, track every application in one place, and message employers directly.</p>
+    <p style="text-align:center; margin-top: 24px;">
+      <a href="${FRONTEND_URL}/dashboard" class="button">Go to your dashboard</a>
+    </p>
   `;
-
   await sendEmail({
     to: email,
-    subject: 'Welcome to Jobseek!',
-    html,
+    subject: `Welcome to ${BRAND_NAME}`,
+    html: wrapEmail({ title: 'Welcome to voraq', preheader: 'Your account is ready.', bodyHtml }),
   });
+};
+
+const formatSalary = (salary) => {
+  if (!salary || (salary.min == null && salary.max == null)) return null;
+  const currency = salary.currency || 'USD';
+  const fmt = (n) => new Intl.NumberFormat('en-US').format(n);
+  if (salary.min != null && salary.max != null) return `${currency} ${fmt(salary.min)} – ${fmt(salary.max)}`;
+  return `${currency} ${fmt(salary.min ?? salary.max)}+`;
+};
+
+/**
+ * Send a "new job matching your interests" alert.
+ * @param {string} email - Recipient email
+ * @param {string} name - Recipient name
+ * @param {Object} job - { _id, title, profession, location, jobType, salary, companyName? }
+ */
+const sendJobAlertEmail = async (email, name, job) => {
+  const safeName = escapeHtml(name || 'there');
+  const title = escapeHtml(job.title);
+  const profession = escapeHtml(job.profession);
+  const companyLine = job.companyName ? ` at ${escapeHtml(job.companyName)}` : '';
+  const salary = formatSalary(job.salary);
+
+  const bodyHtml = `
+    <h1>A new ${profession} role just posted${companyLine}</h1>
+    <p>Hi ${safeName}, this matches a profession you follow on voraq.</p>
+    <div class="details-card">
+      <p><span class="label">Job title</span>${title}${companyLine}</p>
+      ${job.location ? `<p><span class="label">Location</span>${escapeHtml(job.location)}</p>` : ''}
+      ${job.jobType ? `<p><span class="label">Type</span>${escapeHtml(job.jobType)}</p>` : ''}
+      ${salary ? `<p><span class="label">Salary</span>${escapeHtml(salary)}</p>` : ''}
+    </div>
+    <p style="text-align:center; margin-top: 24px;">
+      <a href="${FRONTEND_URL}/jobs/${job._id}" class="button">View job &amp; apply</a>
+    </p>
+    <p style="font-size:13px; color:#8b8399; margin-top: 24px;">
+      You're getting this because <strong>${profession}</strong> is one of your followed professions. You can change this anytime in your profile settings.
+    </p>
+  `;
+  await sendEmail({
+    to: email,
+    subject: `New ${job.profession} job: ${job.title}`,
+    html: wrapEmail({ title: 'New job match', preheader: `${job.title} — a new match on voraq`, bodyHtml }),
+  });
+};
+
+/**
+ * Notify an employer that a new candidate has applied to their job.
+ * (Previously this reused sendApplicationStatusEmail with a fake status of
+ * "new_application" — a different event entirely, addressed to a
+ * different person, which fell through to the generic fallback and read
+ * as nonsense: "Your application for X now has a status of
+ * new_application" sent to an employer who hadn't applied to anything.)
+ * @param {string} email - Employer's email
+ * @param {string} employerName - Employer's name
+ * @param {string} jobTitle - The job applied to
+ * @param {string} applicantName - The applicant's name
+ */
+const sendNewApplicationEmail = async (email, employerName, jobTitle, applicantName) => {
+  const safeEmployer = escapeHtml(employerName || 'there');
+  const safeTitle = escapeHtml(jobTitle);
+  const safeApplicant = escapeHtml(applicantName || 'A candidate');
+
+  const bodyHtml = `
+    <h1>New application received</h1>
+    <p>Hi ${safeEmployer},</p>
+    <p><strong>${safeApplicant}</strong> just applied to your posting for <strong>${safeTitle}</strong>.</p>
+    <p style="text-align:center; margin-top: 24px;">
+      <a href="${FRONTEND_URL}/dashboard/employer/jobs" class="button">Review application</a>
+    </p>
+  `;
+  await sendEmail({
+    to: email,
+    subject: `New application: ${jobTitle}`,
+    html: wrapEmail({ title: 'New application', preheader: `${applicantName} applied to ${jobTitle}`, bodyHtml }),
+  });
+};
+
+// One entry per status an employer can actually set via
+// PUT /api/applications/:id/status (see controllers/applicationController.js
+// validStatuses) — 'pending' and 'withdrawn' are deliberately excluded:
+// pending is the default a user never transitions INTO via this endpoint
+// in practice, and withdrawn is jobseeker-initiated, not something to
+// notify the jobseeker about.
+const STATUS_CONTENT = {
+  reviewed: {
+    subject: 'Your application has been reviewed',
+    badge: { label: 'Under review', bg: '#eef0fc', color: '#2a3ba8' },
+    heading: 'Your application is under review',
+    body: (jobTitle) =>
+      `Thanks for applying. Your application for <strong>${jobTitle}</strong> has been reviewed and is being considered.`,
+  },
+  shortlisted: {
+    subject: "You've been shortlisted",
+    badge: { label: 'Shortlisted', bg: '#eafaf0', color: '#1f7a4d' },
+    heading: "Great news — you've been shortlisted",
+    body: (jobTitle) =>
+      `Your application for <strong>${jobTitle}</strong> stood out, and you've been shortlisted for the next stage. The employer will follow up soon with next steps.`,
+  },
+  interview: {
+    subject: 'Interview stage — next steps',
+    badge: { label: 'Interview stage', bg: '#fdf1dc', color: '#955800' },
+    heading: "You've moved to the interview stage",
+    body: (jobTitle) =>
+      `Your application for <strong>${jobTitle}</strong> has progressed to the interview stage. The employer will be in touch with scheduling details shortly.`,
+  },
+  offered: {
+    subject: "You've received a job offer",
+    badge: { label: 'Offer extended', bg: '#eafaf0', color: '#1f7a4d' },
+    heading: 'Congratulations — you have an offer',
+    body: (jobTitle) =>
+      `This is exciting news: you've received an offer for <strong>${jobTitle}</strong>. Sign in to voraq to view the details and respond.`,
+  },
+  hired: {
+    subject: 'Welcome aboard',
+    badge: { label: 'Hired', bg: '#eafaf0', color: '#1f7a4d' },
+    heading: "You're hired — congratulations!",
+    body: (jobTitle) =>
+      `Congratulations! You've been hired for <strong>${jobTitle}</strong>. We're thrilled for you, and we hope it's the start of something great.`,
+  },
+  rejected: {
+    subject: 'An update on your application',
+    badge: { label: 'Not selected', bg: '#f4f2f8', color: '#5c5470' },
+    heading: 'An update on your application',
+    body: (jobTitle) =>
+      `Thank you for your interest in <strong>${jobTitle}</strong> and for the time you put into your application. After careful consideration, the employer has decided to move forward with other candidates on this occasion. This isn't a reflection of your abilities — we'd encourage you to keep exploring roles that match your skills on voraq.`,
+  },
 };
 
 /**
@@ -201,81 +384,41 @@ const sendWelcomeEmail = async (email, name) => {
  * @param {string} status - Application status
  */
 const sendApplicationStatusEmail = async (email, name, jobTitle, status) => {
-  const statusMessages = {
-    reviewed: 'Your application has been reviewed.',
-    shortlisted: 'Congratulations! You have been shortlisted for the position.',
-    interview: 'You have been selected for an interview.',
-    offered: 'Congratulations! You have received a job offer.',
-    rejected: 'Unfortunately, your application was not successful.',
-  };
+  const safeName = escapeHtml(name || 'there');
+  const safeTitle = escapeHtml(jobTitle);
+  const content = STATUS_CONTENT[status];
 
-  const message = statusMessages[status] || 'Your application status has been updated.';
+  if (!content) {
+    // Unknown/unlisted status — still send something sensible rather than
+    // silently failing, but without inventing false specifics we don't
+    // actually know.
+    const bodyHtml = `
+      <h1>Your application has been updated</h1>
+      <p>Hi ${safeName},</p>
+      <p>Your application for <strong>${safeTitle}</strong> now has a status of <strong>${escapeHtml(status)}</strong>.</p>
+      <p style="text-align:center; margin-top: 24px;"><a href="${FRONTEND_URL}/dashboard/applications" class="button">View application</a></p>
+    `;
+    await sendEmail({
+      to: email,
+      subject: `Application update: ${jobTitle}`,
+      html: wrapEmail({ title: 'Application update', bodyHtml }),
+    });
+    return;
+  }
 
-  const html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Application Status Update</title>
-      <style>
-        body.
-        font-family: Arial, sans-serif;
-        line-height: 1.6;
-        color: #333;
-        max-width: 600px;
-        margin: 0 auto;
-        padding: 20px;
-      }
-      .container {
-        background-color: #f9f9f9;
-        border-radius: 8px;
-        padding: 30px;
-        text-align: center;
-      }
-      .status {
-        font-size: 24px;
-        font-weight: bold;
-        color: #4a90e2;
-        margin: 20px 0;
-        text-transform: capitalize;
-      }
-      .button {
-        display: inline-block;
-        padding: 12px 24px;
-        background-color: #4a90e2;
-        color: white;
-        text-decoration: none;
-        border-radius: 4px;
-        margin-top: 20px;
-      }
-      .footer {
-        margin-top: 30px;
-        font-size: 12px;
-        color: #666;
-      }
-    </style>
-    </head>
-    <body>
-      <div class="container">
-        <h2>Application Status Update</h2>
-        <p>Hi ${name},</p>
-        <p>Your application for <strong>${jobTitle}</strong> has been updated.</p>
-        <div class="status">${status}</div>
-        <p>${message}</p>
-        <a href="${process.env.FRONTEND_URL}/dashboard/applications" class="button">View Applications</a>
-        <div class="footer">
-          <p>&copy; ${new Date().getFullYear()} Jobseek. All rights reserved.</p>
-        </div>
-      </div>
-    </body>
-    </html>
+  const bodyHtml = `
+    <span class="status-badge" style="background:${content.badge.bg};color:${content.badge.color};">${content.badge.label}</span>
+    <h1>${content.heading}</h1>
+    <p>Hi ${safeName},</p>
+    <p>${content.body(safeTitle)}</p>
+    <p style="text-align:center; margin-top: 24px;">
+      <a href="${FRONTEND_URL}/dashboard/applications" class="button">View your applications</a>
+    </p>
   `;
-
   await sendEmail({
     to: email,
-    subject: `Application Status: ${status.charAt(0).toUpperCase() + status.slice(1)}`,
-    html,
+    subject: `${content.subject} — ${jobTitle}`,
+    html: wrapEmail({ title: content.subject, preheader: content.heading, bodyHtml }),
   });
 };
 
@@ -288,79 +431,30 @@ const sendApplicationStatusEmail = async (email, name, jobTitle, status) => {
  * @param {string} interviewType - Interview type
  */
 const sendInterviewEmail = async (email, name, jobTitle, interviewDate, interviewType) => {
-  const formattedDate = new Date(interviewDate).toLocaleString();
+  const safeName = escapeHtml(name || 'there');
+  const safeTitle = escapeHtml(jobTitle);
+  const formattedDate = new Date(interviewDate).toLocaleString('en-US', {
+    weekday: 'long', year: 'numeric', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit',
+  });
 
-  const html = `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Interview Scheduled</title>
-      <style>
-        body {
-          font-family: Arial, sans-serif;
-          line-height: 1.6;
-          color: #333;
-          max-width: 600px;
-          margin: 0 auto;
-          padding: 20px;
-        }
-        .container {
-          background-color: #f9f9f9;
-          border-radius: 8px;
-          padding: 30px;
-          text-align: center;
-        }
-        .details {
-          background-color: white;
-          padding: 20px;
-          border-radius: 4px;
-          margin: 20px 0;
-          text-align: left;
-        }
-        .details p {
-          margin: 10px 0;
-        }
-        .button {
-          display: inline-block;
-          padding: 12px 24px;
-          background-color: #4a90e2;
-          color: white;
-          text-decoration: none;
-          border-radius: 4px;
-          margin-top: 20px;
-        }
-        .footer {
-          margin-top: 30px;
-          font-size: 12px;
-          color: #666;
-        }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <h2>Interview Scheduled</h2>
-        <p>Hi ${name},</p>
-        <p>You have an interview scheduled for <strong>${jobTitle}</strong>.</p>
-        <div class="details">
-          <p><strong>Date & Time:</strong> ${formattedDate}</p>
-          <p><strong>Type:</strong> ${interviewType}</p>
-        </div>
-        <p>Please make sure to prepare for the interview and be available at the scheduled time.</p>
-        <a href="${process.env.FRONTEND_URL}/dashboard/applications" class="button">View Interview Details</a>
-        <div class="footer">
-          <p>&copy; ${new Date().getFullYear()} Jobseek. All rights reserved.</p>
-        </div>
-      </div>
-    </body>
-    </html>
+  const bodyHtml = `
+    <span class="status-badge" style="background:#fdf1dc;color:#955800;">Interview scheduled</span>
+    <h1>Your interview is scheduled</h1>
+    <p>Hi ${safeName},</p>
+    <p>You have an interview scheduled for <strong>${safeTitle}</strong>.</p>
+    <div class="details-card">
+      <p><span class="label">Date &amp; time</span>${escapeHtml(formattedDate)}</p>
+      <p><span class="label">Format</span>${escapeHtml(interviewType)}</p>
+    </div>
+    <p>Make sure you're prepared and available a few minutes before the scheduled time.</p>
+    <p style="text-align:center; margin-top: 24px;">
+      <a href="${FRONTEND_URL}/dashboard/applications" class="button">View interview details</a>
+    </p>
   `;
-
   await sendEmail({
     to: email,
-    subject: 'Interview Scheduled',
-    html,
+    subject: `Interview scheduled — ${jobTitle}`,
+    html: wrapEmail({ title: 'Interview scheduled', preheader: `${formattedDate}`, bodyHtml }),
   });
 };
 
@@ -368,6 +462,8 @@ module.exports = {
   sendEmail,
   sendOTPEmail,
   sendWelcomeEmail,
+  sendJobAlertEmail,
+  sendNewApplicationEmail,
   sendApplicationStatusEmail,
   sendInterviewEmail,
 };

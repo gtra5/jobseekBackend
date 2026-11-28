@@ -18,10 +18,16 @@ const messageSchema = new mongoose.Schema(
       ref: 'User',
       required: true,
     },
+    // Stores ENCRYPTED content (see utils/messageEncryption.js) — a user
+    // never writes to this field directly, so it has no trim/maxlength of
+    // its own. The real, user-facing 5000-character limit is enforced
+    // against the plaintext BEFORE encryption, in chatController.js's
+    // sendMessage and chatSocket.js's send_message handler (encrypted +
+    // base64-encoded text is meaningfully longer than the original, so a
+    // plaintext-sized maxlength here would wrongly reject long-but-legal
+    // messages).
     content: {
       type: String,
-      trim: true,
-      maxlength: [5000, 'Message cannot exceed 5000 characters'],
       required: [true, 'Message content is required'],
     },
     // Which user(s) have read this message.

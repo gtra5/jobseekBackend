@@ -37,6 +37,13 @@ router.get('/categories', optionalAuth, externalJobController.getExternalCategor
 router.get('/sources', optionalAuth, externalJobController.getAvailableSources);
 
 /**
+ * @route   GET /api/external-jobs/job?id=&source=
+ * @desc    Get a single external job by id
+ * @access  Public
+ */
+router.get('/job', optionalAuth, externalJobController.getExternalJobById);
+
+/**
  * @route   GET /api/external-jobs/:source
  * @desc    Get jobs from a specific external source
  * @access  Public

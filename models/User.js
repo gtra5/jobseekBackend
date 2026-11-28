@@ -62,6 +62,11 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: null,
     },
+    avatarKey: {
+      type: String,
+      default: null,
+      select: false, // storage detail, not for API responses
+    },
     // Job Seeker specific fields
     profile: {
       headline: {
@@ -98,6 +103,8 @@ const userSchema = new mongoose.Schema(
       resume: {
         url: String,
         publicId: String,
+        fileKey: String,   // where the file lives in the private R2 bucket
+        fileName: String,  // original file name, shown when the employer downloads it
         uploadedAt: Date,
       },
       primaryCategory: {
@@ -149,6 +156,7 @@ const userSchema = new mongoose.Schema(
       logo: {
         url: String,
         publicId: String,
+        fileKey: String,
       },
       industry: String,
       companySize: {
@@ -165,6 +173,39 @@ const userSchema = new mongoose.Schema(
         country: String,
         zipCode: String,
       },
+    },
+    // Employer billing. Defaults to free. Only the payment webhooks, the
+    // verify endpoint and admin overrides ever write this — never a profile
+    // update — and an expired paid tier is treated as free when read (see
+    // services/billingService.getEffectiveTier), so no cron is needed.
+    subscription: {
+      tier: {
+        type: String,
+        enum: ['free', 'basic', 'pro', 'enterprise'],
+        default: 'free',
+      },
+      status: {
+        type: String,
+        enum: ['active', 'past_due', 'canceled'],
+        default: 'active',
+      },
+      interval: { type: String, enum: ['monthly', 'yearly'], default: null },
+      expiresAt: { type: Date, default: null },
+      gatewaySubscriptionId: { type: String, default: null },
+    },
+    // Recruiter-agency (vendor) account: an employer account that may also
+    // sign in at /vendor/login, manage client sub-accounts and submit
+    // candidates. Granted by an admin.
+    isVendor: {
+      type: Boolean,
+      default: false,
+    },
+    // Set on client sub-accounts a vendor created. The parent's plan
+    // covers the sub-account's usage (see billingService.resolveBillingOwner).
+    parentCompany: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     // Notification preferences
     notificationSettings: {
@@ -196,6 +237,26 @@ const userSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Suspension is just isActive: false under the hood — the existing
+    // login check already blocks any user with isActive === false — these
+    // three fields only add the "why/when/who" audit trail so admins (and
+    // the user, if you choose to show them a reason) know what happened.
+    // Reactivating a user sets isActive back to true but deliberately
+    // leaves this history in place rather than clearing it.
+    suspensionReason: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+    suspendedAt: {
+      type: Date,
+      default: null,
+    },
+    suspendedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
   },
   {
     timestamps: true,
@@ -204,7 +265,13 @@ const userSchema = new mongoose.Schema(
 
 // Index for faster queries
 userSchema.index({ role: 1 });
+// Supports jobAlertService's "find jobseekers following this profession"
+// query (role + professions together) — without this, that query can only
+// use the role index above and falls back to scanning every jobseeker's
+// professions array by hand, which gets slower with every signup.
+userSchema.index({ role: 1, professions: 1 });
 userSchema.index({ isVerified: 1 });
+userSchema.index({ parentCompany: 1 }, { sparse: true });
 userSchema.index({ 'profile.verifiedSkills.skill': 1 });
 
 /**

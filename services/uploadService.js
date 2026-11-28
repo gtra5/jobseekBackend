@@ -1,12 +1,14 @@
 /**
  * Upload Service
- * Handles file uploads to AWS S3 using presigned URLs
+ * Handles file uploads to Cloudflare R2
  */
 
-const { generatePresignedUploadUrl, generatePresignedAccessUrl, deleteFile, uploadBuffer, BUCKET_NAME } = require('../config/storage');
+const { generatePresignedUploadUrl, generatePresignedAccessUrl, deleteFile, uploadBuffer, publicUrlFor, fileUrl } = require('../config/storage');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+
+const getPublicUrl = publicUrlFor;
 
 /**
  * Generate unique file key
@@ -22,7 +24,7 @@ const generateFileKey = (originalName, folder) => {
 };
 
 /**
- * Upload a file already received in memory (multer) directly to S3.
+ * Upload a file already received in memory (multer) directly to R2.
  * This is the actual upload step that was missing: generateUploadUrl below
  * only ever produced a presigned URL — nothing sent the file's bytes
  * anywhere. Use this whenever your route already has req.file.buffer.
@@ -30,12 +32,13 @@ const generateFileKey = (originalName, folder) => {
  * @param {string} originalName - Original file name
  * @param {string} contentType - MIME type
  * @param {string} folder - Folder name (resumes, logos, avatars)
+ * @param {object} [req] - The request, used to build this server's own file address
  * @returns {Promise<{fileKey: string, publicUrl: string}>}
  */
-const uploadFileBuffer = async (buffer, originalName, contentType, folder = 'uploads') => {
+const uploadFileBuffer = async (buffer, originalName, contentType, folder = 'uploads', req) => {
   const fileKey = generateFileKey(originalName, folder);
-  const { key, url } = await uploadBuffer(buffer, fileKey, contentType);
-  return { fileKey: key, publicUrl: url };
+  const { key } = await uploadBuffer(buffer, fileKey, contentType);
+  return { fileKey: key, publicUrl: fileUrl(key, req) };
 };
 
 /**
@@ -48,11 +51,11 @@ const uploadFileBuffer = async (buffer, originalName, contentType, folder = 'upl
 const generateUploadUrl = async (originalName, contentType, folder = 'uploads') => {
   const fileKey = generateFileKey(originalName, folder);
   const uploadUrl = await generatePresignedUploadUrl(fileKey, contentType);
-  
+
   return {
     uploadUrl,
     fileKey,
-    publicUrl: `https://${BUCKET_NAME}.s3.${process.env.AWS_REGION || 'us-east-1'}.amazonaws.com/${fileKey}`
+    publicUrl: getPublicUrl(fileKey)
   };
 };
 
@@ -62,12 +65,12 @@ const generateUploadUrl = async (originalName, contentType, folder = 'uploads') 
  * @param {number} expiresIn - URL expiration time in seconds (default: 3600)
  * @returns {Promise<string>} Presigned access URL
  */
-const generateAccessUrl = async (fileKey, expiresIn = 3600) => {
-  return await generatePresignedAccessUrl(fileKey, expiresIn);
+const generateAccessUrl = async (fileKey, expiresIn = 3600, options = {}) => {
+  return await generatePresignedAccessUrl(fileKey, expiresIn, options);
 };
 
 /**
- * Delete file from S3
+ * Delete file from R2
  * @param {string} fileKey - File key in bucket
  * @returns {Promise<void>}
  */

@@ -8,7 +8,10 @@ const User = require('../models/User');
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const Notification = require('../models/Notification');
-const logger = require('../utils/logger');
+// utils/logger exports { logger, logAuthEvent, ... } — take the logger out of it.
+const { logger } = require('../utils/logger');
+const { allowedOrigins } = require('../config/origins');
+const { encryptMessage, MAX_PLAINTEXT_LENGTH } = require('../utils/messageEncryption');
 
 /**
  * Initialize Socket.io
@@ -18,7 +21,7 @@ const logger = require('../utils/logger');
 const initializeSocket = (server) => {
   const io = require('socket.io')(server, {
     cors: {
-      origin: process.env.FRONTEND_URL || 'http://localhost:5174',
+      origin: allowedOrigins(),
       methods: ['GET', 'POST'],
       credentials: true,
     },
@@ -142,6 +145,12 @@ const initializeSocket = (server) => {
           socket.emit('error', { message: errMsg });
           return ack({ success: false, error: errMsg });
         }
+        const plaintext = content.trim();
+        if (plaintext.length > MAX_PLAINTEXT_LENGTH) {
+          const errMsg = `Message cannot exceed ${MAX_PLAINTEXT_LENGTH} characters`;
+          socket.emit('error', { message: errMsg });
+          return ack({ success: false, error: errMsg });
+        }
 
         // Verify conversation exists and user is participant
         const conversation = await Conversation.findById(conversationId);
@@ -165,7 +174,7 @@ const initializeSocket = (server) => {
         const message = new Message({
           conversation: conversationId,
           sender: socket.userId,
-          content: content.trim(),
+          content: encryptMessage(plaintext),
           readBy: [socket.userId],
         });
 
@@ -185,7 +194,9 @@ const initializeSocket = (server) => {
           id: message._id,
           conversation: message.conversation,
           sender: message.sender,
-          content: message.content,
+          // The sender already has their own plaintext right here — no
+          // need to decrypt what was just encrypted a few lines up.
+          content: plaintext,
           readBy: message.readBy,
           createdAt: message.createdAt,
         };
@@ -218,7 +229,7 @@ const initializeSocket = (server) => {
             recipient: participantId,
             type: 'message',
             title: `New message from ${senderName}`,
-            message: content.trim().slice(0, 140),
+            message: plaintext.slice(0, 140),
             relatedEntity: { type: 'message', id: message._id },
             actionUrl: `/chat?conversation=${conversationId}`,
             data: { conversationId },

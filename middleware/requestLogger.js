@@ -3,7 +3,8 @@
  * Logs incoming requests, status codes, and execution duration using Winston
  */
 
-const logger = require('../utils/logger');
+// utils/logger exports { logger, logAuthEvent, ... } — take the logger out of it.
+const { logger } = require('../utils/logger');
 
 /**
  * Request logger middleware

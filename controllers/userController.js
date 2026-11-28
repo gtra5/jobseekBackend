@@ -10,7 +10,9 @@ const PROFESSIONS = require("../constants/professions");
 const {
   uploadFileBuffer,
   deleteFileByKey,
+  generateAccessUrl,
 } = require("../services/uploadService");
+const { keyFromUrl, isResumeKey } = require("../config/storage");
 const { purgeUser } = require("../services/cleanupService");
 
 /**
@@ -53,7 +55,7 @@ const getUserById = asyncHandler(async (req, res) => {
 const getPublicProfile = asyncHandler(async (req, res) => {
   const { id } = req.params;
 
-  const user = await User.findOne({ _id: id, isDeleted: false }).select(
+  const user = await User.findOne({ _id: id, isDeleted: false, isActive: true }).select(
     "firstName lastName avatar role professions " +
       "profile.headline profile.skills profile.verifiedSkills " +
       "profile.portfolioUrl profile.linkedinUrl profile.githubUrl " +
@@ -292,7 +294,7 @@ const updateNotificationSettings = asyncHandler(async (req, res) => {
  * Upload / replace user avatar
  */
 const updateAvatar = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.userId);
+  const user = await User.findById(req.userId).select("+avatarKey");
 
   if (!user) {
     return ApiResponse.notFound(res, "User not found");
@@ -310,11 +312,13 @@ const updateAvatar = asyncHandler(async (req, res) => {
     req.file.originalname,
     req.file.mimetype,
     "avatars",
+    req,
   );
 
-  // Delete old avatar from S3 if one exists
-  if (user.avatarKey) {
-    await deleteFileByKey(user.avatarKey).catch(() => {});
+  // Delete the old avatar from storage if one exists (older rows only have the address, so recover the key from it)
+  const oldAvatarKey = user.avatarKey || keyFromUrl(user.avatar);
+  if (oldAvatarKey) {
+    await deleteFileByKey(oldAvatarKey).catch(() => {});
   }
 
   user.avatar = publicUrl;
@@ -352,16 +356,21 @@ const updateResume = asyncHandler(async (req, res) => {
     req.file.originalname,
     req.file.mimetype,
     "resumes",
+    req,
   );
 
-  // Delete old resume from S3 if one exists
-  if (user.profile?.resume?.fileKey) {
-    await deleteFileByKey(user.profile.resume.fileKey).catch(() => {});
+  // Delete the old resume from storage if one exists
+  const oldResumeKey = user.profile?.resume?.fileKey || keyFromUrl(user.profile?.resume?.url);
+  if (oldResumeKey) {
+    await deleteFileByKey(oldResumeKey).catch(() => {});
   }
 
+  // The bucket is private, so this address is not a direct link: the resume is opened
+  // through GET /api/users/me/resume-link (owner) or the employer unlock flow.
   user.profile.resume = {
     url: publicUrl,
     fileKey,
+    fileName: req.file.originalname,
     uploadedAt: new Date(),
   };
   await user.save();
@@ -371,6 +380,30 @@ const updateResume = asyncHandler(async (req, res) => {
   return ApiResponse.success(res, 200, "Resume uploaded successfully", {
     resume: user.profile.resume,
   });
+});
+
+/**
+ * GET /api/users/me/resume-link?download=1
+ * A short-lived link to the signed-in job seeker's own resume. The bucket is private,
+ * so this is how the file is opened (view in the browser, or download with ?download=1).
+ */
+const getMyResumeLink = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.userId).select("firstName lastName profile.resume");
+  const resume = user?.profile?.resume;
+  const key = [resume?.fileKey, keyFromUrl(resume?.url)].find(isResumeKey);
+
+  if (!key) {
+    return ApiResponse.notFound(res, "You haven't uploaded a resume yet");
+  }
+
+  const download = ["1", "true"].includes(String(req.query.download));
+  const ext = (key.match(/\.[A-Za-z0-9]{2,5}$/) || [""])[0];
+  const url = await generateAccessUrl(key, 300, {
+    filename: resume.fileName || `${user.firstName || "my"}-${user.lastName || "resume"}${ext}`.replace(/\s+/g, "-"),
+    download,
+  });
+
+  return ApiResponse.success(res, 200, "Resume link created", { url, expiresIn: 300 });
 });
 
 /**
@@ -402,11 +435,13 @@ const updateCompanyLogo = asyncHandler(async (req, res) => {
     req.file.originalname,
     req.file.mimetype,
     "company-logos",
+    req,
   );
 
-  // Delete old logo from S3 if one exists
-  if (user.company?.logo?.fileKey) {
-    await deleteFileByKey(user.company.logo.fileKey).catch(() => {});
+  // Delete the old logo from storage if one exists
+  const oldLogoKey = user.company?.logo?.fileKey || keyFromUrl(user.company?.logo?.url);
+  if (oldLogoKey) {
+    await deleteFileByKey(oldLogoKey).catch(() => {});
   }
 
   user.company.logo = { url: publicUrl, fileKey };
@@ -423,16 +458,18 @@ const updateCompanyLogo = asyncHandler(async (req, res) => {
  * Delete user avatar
  */
 const deleteAvatar = asyncHandler(async (req, res) => {
-  const user = await User.findById(req.userId);
+  const user = await User.findById(req.userId).select("+avatarKey");
 
   if (!user) {
     return ApiResponse.notFound(res, "User not found");
   }
 
   if (user.avatar) {
-    // Delete from S3 if it's an S3 URL
-    if (user.avatar.includes("amazonaws.com") && user.avatarKey) {
-      await deleteFileByKey(user.avatarKey);
+    // Remove the stored file. The key is ours, so no URL/host check is needed
+    // (the old check only matched amazonaws.com and silently skipped every other host).
+    const storedKey = user.avatarKey || keyFromUrl(user.avatar);
+    if (storedKey) {
+      await deleteFileByKey(storedKey).catch(() => {});
     }
 
     user.avatar = null;
@@ -536,6 +573,7 @@ module.exports = {
   updateNotificationSettings,
   updateAvatar,
   updateResume,
+  getMyResumeLink,
   updateCompanyLogo,
   deleteAvatar,
   deleteAccount,

@@ -35,6 +35,8 @@ const applicationSchema = new mongoose.Schema(
     resumeSnapshot: {
       url: String,
       publicId: String,
+      fileKey: String,
+      fileName: String,
     },
     answers: [
       {

@@ -75,6 +75,13 @@ router.put('/avatar', authenticate, handleAvatarUpload, userController.updateAva
 router.put('/resume', authenticate, isJobSeeker, handleResumeUpload, userController.updateResume);
 
 /**
+ * @route   GET /api/users/me/resume-link
+ * @desc    Short-lived signed link to the signed-in job seeker's own resume (?download=1 to download)
+ * @access  Private (Job Seeker)
+ */
+router.get('/me/resume-link', authenticate, isJobSeeker, userController.getMyResumeLink);
+
+/**
  * @route   PUT /api/users/company-logo
  * @desc    Upload or replace employer company logo
  * @access  Private (Employer)

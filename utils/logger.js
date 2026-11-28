@@ -7,10 +7,17 @@ const winston = require('winston');
 const path = require('path');
 const fs = require('fs');
 
-// Ensure logs directory exists
+// Ensure logs directory exists. Many hosts have a read-only or throw-away disk, so if the folder
+// cannot be created we skip the log FILES instead of crashing the whole server at startup.
 const logsDir = path.join(__dirname, '../logs');
-if (!fs.existsSync(logsDir)) {
-  fs.mkdirSync(logsDir, { recursive: true });
+let canWriteLogFiles = true;
+try {
+  if (!fs.existsSync(logsDir)) {
+    fs.mkdirSync(logsDir, { recursive: true });
+  }
+} catch (err) {
+  canWriteLogFiles = false;
+  console.warn(`[logger] Cannot create ${logsDir} (${err.message}); logging to the console only.`);
 }
 
 // Define log format
@@ -24,7 +31,7 @@ const logFormat = winston.format.combine(
 const logger = winston.createLogger({
   level: process.env.LOG_LEVEL || 'info',
   format: logFormat,
-  transports: [
+  transports: canWriteLogFiles ? [
     // Write all logs to combined.log
     new winston.transports.File({
       filename: path.join(logsDir, 'combined.log'),
@@ -38,20 +45,18 @@ const logger = winston.createLogger({
       maxsize: 5242880, // 5MB
       maxFiles: 5,
     }),
-  ],
+  ] : [],
 });
 
-// Add console transport for development
-if (process.env.NODE_ENV !== 'production') {
-  logger.add(
-    new winston.transports.Console({
-      format: winston.format.combine(
-        winston.format.colorize(),
-        winston.format.simple()
-      ),
-    })
-  );
-}
+// Console logging is ALWAYS on. On a host the log files cannot be opened and disappear on every redeploy,
+// so the console is the only place errors (a failed upload, a socket error...) can be seen.
+logger.add(
+  new winston.transports.Console({
+    format: process.env.NODE_ENV === 'production'
+      ? winston.format.json() // one JSON line per event, which log viewers understand
+      : winston.format.combine(winston.format.colorize(), winston.format.simple()),
+  })
+);
 
 /**
  * Security Logger
@@ -96,10 +101,19 @@ const writeLog = (level, event, details = {}) => {
   };
   
   const logLine = JSON.stringify(logEntry) + '\n';
-  fs.appendFileSync(logFile, logLine, 'utf8');
-  
-  // Also log to console for development
-  if (process.env.NODE_ENV !== 'production') {
+  // A full or read-only disk must never make a login fail, so a file error is swallowed here.
+  if (canWriteLogFiles) {
+    try {
+      fs.appendFileSync(logFile, logLine, 'utf8');
+    } catch (err) {
+      console.warn(`[logger] Could not write security log: ${err.message}`);
+    }
+  }
+
+  // Security events also go to the console, so they are visible in the host's log viewer.
+  if (process.env.NODE_ENV === 'production') {
+    console.log(logLine.trim());
+  } else {
     console.log(`[${level}] ${event}:`, sanitizedDetails);
   }
 };

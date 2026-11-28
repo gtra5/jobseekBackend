@@ -7,12 +7,12 @@ const express = require('express');
 const router = express.Router();
 const assessmentController = require('../controllers/assessmentController');
 const { authenticate, optionalAuth } = require('../middleware/authMiddleware');
-const { isJobSeeker } = require('../middleware/roleMiddleware');
+const { isJobSeeker, isEmployerOrAdmin } = require('../middleware/roleMiddleware');
 
 /**
  * @route   GET /api/assessments/categories
  * @desc    List available assessment categories
- * @access  Public
+ * @access  Private (Employer / Admin)
  */
 router.get('/categories', optionalAuth, assessmentController.getCategories);
 
@@ -26,14 +26,15 @@ router.get('/my', authenticate, assessmentController.getMyResults);
 /**
  * @route   GET /api/assessments/search
  * @desc    Search freelancers by verified skill / query, ranked by score
- * @access  Public
+ * @access  Private (Employer / Admin)
  */
-router.get('/search', optionalAuth, assessmentController.searchFreelancers);
+// Signed-in employers/admins only: this lists jobseekers' names, photos and skills, so it must never be public.
+router.get('/search', authenticate, isEmployerOrAdmin, assessmentController.searchFreelancers);
 
 /**
  * @route   GET /api/assessments/:id
  * @desc    Fetch an assessment's questions for taking
- * @access  Public
+ * @access  Private (Employer / Admin)
  */
 router.get('/:id', optionalAuth, assessmentController.getAssessmentById);
 

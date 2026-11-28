@@ -48,7 +48,7 @@ const getJobData = async (jobId) => {
  */
 const applyToJob = asyncHandler(async (req, res) => {
   const { jobId } = req.params;
-  const { coverLetter, resumeUrl, expectedSalary, availability } = req.body;
+  const { coverLetter, expectedSalary, availability } = req.body;
   const applicantId = req.userId;
 
   // Check if job exists and is active
@@ -88,9 +88,13 @@ const applyToJob = asyncHandler(async (req, res) => {
     appliedAt: new Date(),
   };
 
-  // resumeSnapshot is what the schema defines (not resumeUrl)
-  if (resumeUrl) {
-    applicationData.resumeSnapshot = { url: resumeUrl };
+  // Save which resume was on file when they applied. This is read from the applicant's own
+  // profile, never from the request body: a client-supplied link can't be trusted, and the
+  // employer's resume link is built from the stored file key.
+  const applicant = await User.findById(applicantId).select('profile.resume');
+  const onFile = applicant?.profile?.resume;
+  if (onFile?.url || onFile?.fileKey) {
+    applicationData.resumeSnapshot = { url: onFile.url, fileKey: onFile.fileKey, fileName: onFile.fileName };
   }
 
   // expectedSalary / availability are not on the Application schema —
@@ -126,11 +130,11 @@ const applyToJob = asyncHandler(async (req, res) => {
   try {
     const employer = await User.findById(job.employer);
     if (employer && employer.notificationSettings?.email?.applicationUpdates !== false) {
-      await emailService.sendApplicationStatusEmail(
+      await emailService.sendNewApplicationEmail(
         employer.email,
         `${employer.firstName || ''} ${employer.lastName || ''}`.trim(),
         job.title,
-        'new_application'
+        `${req.user?.firstName || ''} ${req.user?.lastName || ''}`.trim(),
       );
     }
   } catch (emailErr) {

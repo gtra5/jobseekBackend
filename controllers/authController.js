@@ -33,19 +33,19 @@ const preRegister = asyncHandler(async (req, res) => {
   // Reject immediately if the email is already taken by a verified account
   const existingUser = await User.findOne({ email: normalizedEmail });
   if (existingUser) {
-    return ApiResponse.conflict(res, 'User with this email already exists');
+    return ApiResponse.conflict(res, "User with this email already exists");
   }
 
   // Hash the password now so we never store a plain-text password anywhere,
   // even temporarily in the OTP record.
-  const bcrypt = require('bcryptjs');
+  const bcrypt = require("bcryptjs");
   const salt = await bcrypt.genSalt(10);
   const hashedPassword = await bcrypt.hash(password, salt);
 
   // Package up everything needed to create the User after OTP verification
   const pendingData = {
     email: normalizedEmail,
-    password: hashedPassword,  // already hashed — safe to store
+    password: hashedPassword, // already hashed — safe to store
     role,
     firstName,
     lastName,
@@ -59,18 +59,28 @@ const preRegister = asyncHandler(async (req, res) => {
   // otpService.persistAndSendOTP), so a slow or failing mail server can't hold
   // this response hostage.
   try {
-    await otpService.persistAndSendOTP(normalizedEmail, 'registration', req.ip, pendingData);
+    await otpService.persistAndSendOTP(
+      normalizedEmail,
+      "registration",
+      req.ip,
+      pendingData,
+    );
   } catch (err) {
-    console.error('[pre-register] Failed to create OTP record:', err.message);
+    console.error("[pre-register] Failed to create OTP record:", err.message);
     return ApiResponse.badRequest(
       res,
-      err.message || 'Failed to generate verification code. Please try again.'
+      err.message || "Failed to generate verification code. Please try again.",
     );
   }
 
-  return ApiResponse.success(res, 200, 'Verification code sent. Please check your email.', {
-    email: normalizedEmail,
-  });
+  return ApiResponse.success(
+    res,
+    200,
+    "Verification code sent. Please check your email.",
+    {
+      email: normalizedEmail,
+    },
+  );
 });
 
 /**
@@ -86,21 +96,28 @@ const register = asyncHandler(async (req, res) => {
   // Double-check the email isn't taken (race-condition guard)
   const existingUser = await User.findOne({ email: normalizedEmail });
   if (existingUser) {
-    return ApiResponse.conflict(res, 'User with this email already exists');
+    return ApiResponse.conflict(res, "User with this email already exists");
   }
 
   // Verify the OTP — throws with a user-friendly message on failure
   let otpRecord;
   try {
-    otpRecord = await otpService.verifyOTP(normalizedEmail, otp, 'registration');
+    otpRecord = await otpService.verifyOTP(
+      normalizedEmail,
+      otp,
+      "registration",
+    );
   } catch (err) {
-    return ApiResponse.badRequest(res, err.message || 'Invalid or expired OTP');
+    return ApiResponse.badRequest(res, err.message || "Invalid or expired OTP");
   }
 
   // Retrieve the registration data that was stored at pre-register time
   const pending = otpRecord.pendingData;
   if (!pending) {
-    return ApiResponse.badRequest(res, 'Registration data not found. Please start registration again.');
+    return ApiResponse.badRequest(
+      res,
+      "Registration data not found. Please start registration again.",
+    );
   }
 
   // Create the User — password is already hashed, skip the pre-save hook
@@ -109,11 +126,11 @@ const register = asyncHandler(async (req, res) => {
   const UserModel = User;
   const user = new UserModel({
     email: pending.email,
-    password: pending.password,   // already bcrypt-hashed
+    password: pending.password, // already bcrypt-hashed
     role: pending.role,
     firstName: pending.firstName,
     lastName: pending.lastName,
-    isVerified: true,             // OTP was just verified — mark immediately
+    isVerified: true, // OTP was just verified — mark immediately
     isEmailVerified: true,
   });
 
@@ -132,28 +149,36 @@ const register = asyncHandler(async (req, res) => {
   await RefreshToken.create({
     token: refreshToken,
     userId: user._id,
-    userAgent: req.headers['user-agent'],
+    userAgent: req.headers["user-agent"],
     ipAddress: req.ip,
   });
 
   user.password = undefined;
 
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction = process.env.NODE_ENV === "production";
   const cookieOptions = {
     httpOnly: true,
     secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
+    sameSite: isProduction ? "none" : "lax",
   };
 
-  res.cookie('accessToken', accessToken, { ...cookieOptions, maxAge: 15 * 60 * 1000 });
-  res.cookie('refreshToken', refreshToken, { ...cookieOptions, maxAge: 30 * 24 * 60 * 60 * 1000 });
+  res.cookie("accessToken", accessToken, {
+    ...cookieOptions,
+    maxAge: 15 * 60 * 1000,
+  });
+  res.cookie("refreshToken", refreshToken, {
+    ...cookieOptions,
+    maxAge: 30 * 24 * 60 * 60 * 1000,
+  });
 
-  return ApiResponse.created(res, 'Account created successfully.', {
+  return ApiResponse.created(res, "Account created successfully.", {
     accessToken,
     user: {
       id: user._id,
       email: user.email,
       role: user.role,
+      isVendor: !!user.isVendor,
+      isSubAccount: !!user.parentCompany,
       firstName: user.firstName,
       lastName: user.lastName,
       isVerified: user.isVerified,
@@ -211,6 +236,8 @@ const issueLoginSession = async (req, res, user) => {
       id: user._id,
       email: user.email,
       role: user.role,
+      isVendor: !!user.isVendor,
+      isSubAccount: !!user.parentCompany,
       firstName: user.firstName,
       lastName: user.lastName,
       isVerified: user.isVerified,
@@ -237,12 +264,10 @@ const login = asyncHandler(async (req, res) => {
     return ApiResponse.unauthorized(res, "Invalid email or password");
   }
 
-  // Check if user is active
-  if (!user.isActive || user.isDeleted) {
-    return ApiResponse.unauthorized(res, "Account is inactive or deleted");
-  }
-
-  // Compare password
+  // Compare password FIRST. The account's status (suspended, deleted) is
+  // only revealed to someone who proves it's their account — checking it
+  // before the password let anyone type any email and learn whether that
+  // account exists and is suspended.
   const isPasswordValid = await user.comparePassword(password);
   if (!isPasswordValid) {
     logAuthEvent.loginFailure(
@@ -252,6 +277,21 @@ const login = asyncHandler(async (req, res) => {
       "Invalid password",
     );
     return ApiResponse.unauthorized(res, "Invalid email or password");
+  }
+
+  // Password is right, but the account may not be allowed in. 403 (not
+  // 401) so the browser client doesn't mistake it for an expired session
+  // and start a token-refresh loop.
+  if (user.isDeleted) {
+    return ApiResponse.forbidden(res, "This account is no longer available.");
+  }
+  if (!user.isActive) {
+    return ApiResponse.forbidden(
+      res,
+      user.suspendedAt
+        ? "This account has been suspended. If you think this is a mistake, please contact support."
+        : "This account is inactive. Please contact support.",
+    );
   }
 
   // Password is correct — send the login code to the account's own email.
@@ -317,25 +357,28 @@ const logout = asyncHandler(async (req, res) => {
     }
   } catch (dbError) {
     // Non-fatal — the cookies will be cleared below regardless
-    console.error('Logout: could not revoke refresh token in DB:', dbError.message);
+    console.error(
+      "Logout: could not revoke refresh token in DB:",
+      dbError.message,
+    );
   }
 
-  const isProduction = process.env.NODE_ENV === 'production';
+  const isProduction = process.env.NODE_ENV === "production";
   const clearOptions = {
     httpOnly: true,
     secure: isProduction,
     // sameSite must match the Set-Cookie options used when the cookie was set,
     // otherwise browsers silently ignore the clearCookie instruction
-    sameSite: isProduction ? 'none' : 'lax',
+    sameSite: isProduction ? "none" : "lax",
   };
 
-  res.clearCookie('accessToken', clearOptions);
-  res.clearCookie('refreshToken', clearOptions);
+  res.clearCookie("accessToken", clearOptions);
+  res.clearCookie("refreshToken", clearOptions);
 
   // Log using optional chaining — req.user may be undefined since there's no auth middleware
-  logAuthEvent.logout(req.user?.id, req.ip, req.headers['user-agent']);
+  logAuthEvent.logout(req.user?.id, req.ip, req.headers["user-agent"]);
 
-  return ApiResponse.success(res, 200, 'Logout successful');
+  return ApiResponse.success(res, 200, "Logout successful");
 });
 
 /**
@@ -347,17 +390,17 @@ const refreshToken = asyncHandler(async (req, res) => {
   const incomingRefreshToken = req.cookies.refreshToken;
 
   if (!incomingRefreshToken) {
-    return ApiResponse.unauthorized(res, 'Refresh token is required');
+    return ApiResponse.unauthorized(res, "Refresh token is required");
   }
 
   let decoded;
   try {
-    const { verifyToken } = require('../utils/generateToken');
+    const { verifyToken } = require("../utils/generateToken");
     // verifyToken throws JsonWebTokenError / TokenExpiredError on bad input —
     // catching here converts those into clean 401 responses instead of 500s
     decoded = verifyToken(incomingRefreshToken, process.env.JWT_REFRESH_SECRET);
   } catch (jwtError) {
-    return ApiResponse.unauthorized(res, 'Invalid or expired refresh token');
+    return ApiResponse.unauthorized(res, "Invalid or expired refresh token");
   }
 
   // Check the token exists in DB and hasn't been revoked
@@ -367,29 +410,29 @@ const refreshToken = asyncHandler(async (req, res) => {
   });
 
   if (!storedToken || !storedToken.isValid()) {
-    return ApiResponse.unauthorized(res, 'Invalid or expired refresh token');
+    return ApiResponse.unauthorized(res, "Invalid or expired refresh token");
   }
 
   const user = await User.findById(decoded.id);
   if (!user || !user.isActive || user.isDeleted) {
-    return ApiResponse.unauthorized(res, 'Invalid refresh token');
+    return ApiResponse.unauthorized(res, "Invalid refresh token");
   }
 
   // Issue a new access token
   const newAccessToken = generateAccessToken({ id: user._id, role: user.role });
 
   // Also refresh the access-token cookie so browser-based flows stay in sync
-  const isProduction = process.env.NODE_ENV === 'production';
-  res.cookie('accessToken', newAccessToken, {
+  const isProduction = process.env.NODE_ENV === "production";
+  res.cookie("accessToken", newAccessToken, {
     httpOnly: true,
     secure: isProduction,
-    sameSite: isProduction ? 'none' : 'lax',
+    sameSite: isProduction ? "none" : "lax",
     maxAge: 15 * 60 * 1000, // 15 minutes
   });
 
   logAuthEvent.tokenRefresh(user._id, req.ip);
 
-  return ApiResponse.success(res, 200, 'Token refreshed successfully', {
+  return ApiResponse.success(res, 200, "Token refreshed successfully", {
     accessToken: newAccessToken,
   });
 });
@@ -406,7 +449,7 @@ const forgotPassword = asyncHandler(async (req, res) => {
   const genericResponse = ApiResponse.success(
     res,
     200,
-    'If the email exists, a reset code has been sent',
+    "If the email exists, a reset code has been sent",
   );
 
   const user = await User.findOne({ email: email.toLowerCase() });
@@ -417,9 +460,12 @@ const forgotPassword = asyncHandler(async (req, res) => {
 
   // Fire-and-forget — same pattern as register and resend-otp
   otpService
-    .generateAndSendOTP(user._id, user.email, 'password_reset', req.ip)
+    .generateAndSendOTP(user._id, user.email, "password_reset", req.ip)
     .catch((err) => {
-      console.error(`[forgot-password] Failed to send reset OTP to ${user.email}:`, err.message);
+      console.error(
+        `[forgot-password] Failed to send reset OTP to ${user.email}:`,
+        err.message,
+      );
     });
 
   logAuthEvent.passwordResetRequested(email, req.ip);
@@ -502,32 +548,41 @@ const verifyEmail = asyncHandler(async (req, res) => {
 const resendOTP = asyncHandler(async (req, res) => {
   const { email, type } = req.body;
 
-  const validTypes = ['registration', 'email_verification', 'password_reset', 'login'];
+  const validTypes = [
+    "registration",
+    "email_verification",
+    "password_reset",
+    "login",
+  ];
   if (!type || !validTypes.includes(type)) {
     return ApiResponse.badRequest(
       res,
-      `Invalid OTP type. Must be one of: ${validTypes.join(', ')}`,
+      `Invalid OTP type. Must be one of: ${validTypes.join(", ")}`,
     );
   }
 
   if (!email) {
-    return ApiResponse.badRequest(res, 'Email is required');
+    return ApiResponse.badRequest(res, "Email is required");
   }
 
   const normalizedEmail = email.toLowerCase();
 
-  if (type === 'registration') {
+  if (type === "registration") {
     // For pending registrations, no User doc exists yet.
     // Find the existing OTP record to get the pendingData, then issue a new OTP.
     const existingOTP = await OTP.findOne({
       email: normalizedEmail,
-      purpose: 'registration',
+      purpose: "registration",
       isVerified: false,
     }).sort({ createdAt: -1 });
 
     if (!existingOTP || !existingOTP.pendingData) {
       // No pending registration found — return generic 200 to avoid enumeration
-      return ApiResponse.success(res, 200, 'If a pending registration exists, a new code has been sent');
+      return ApiResponse.success(
+        res,
+        200,
+        "If a pending registration exists, a new code has been sent",
+      );
     }
 
     // Re-use the pendingData from the existing OTP record. The new record is
@@ -537,31 +592,46 @@ const resendOTP = asyncHandler(async (req, res) => {
     // newest verification record in the DB is always the one this request
     // created (or a later one) — never an OTP that registration is mid-write.
     try {
-      await otpService.persistAndSendOTP(normalizedEmail, 'registration', req.ip, existingOTP.pendingData);
+      await otpService.persistAndSendOTP(
+        normalizedEmail,
+        "registration",
+        req.ip,
+        existingOTP.pendingData,
+      );
     } catch (err) {
-      console.error(`[resend-otp/registration] Failed for ${normalizedEmail}:`, err.message);
+      console.error(
+        `[resend-otp/registration] Failed for ${normalizedEmail}:`,
+        err.message,
+      );
       return ApiResponse.badRequest(
         res,
-        err.message || 'Failed to resend verification code. Please try again.'
+        err.message || "Failed to resend verification code. Please try again.",
       );
     }
 
-    return ApiResponse.success(res, 200, 'New verification code sent');
+    return ApiResponse.success(res, 200, "New verification code sent");
   }
 
   // For email_verification and password_reset — user must already exist
   const user = await User.findOne({ email: normalizedEmail });
   if (!user) {
-    return ApiResponse.success(res, 200, 'If the account exists, a new code has been sent');
+    return ApiResponse.success(
+      res,
+      200,
+      "If the account exists, a new code has been sent",
+    );
   }
 
   otpService
     .generateAndSendOTP(user._id, user.email, type, req.ip)
     .catch((err) => {
-      console.error(`[resend-otp/${type}] Failed for ${user.email}:`, err.message);
+      console.error(
+        `[resend-otp/${type}] Failed for ${user.email}:`,
+        err.message,
+      );
     });
 
-  return ApiResponse.success(res, 200, 'OTP sent successfully');
+  return ApiResponse.success(res, 200, "OTP sent successfully");
 });
 
 /**
@@ -580,12 +650,15 @@ const getMe = asyncHandler(async (req, res) => {
       id: user._id,
       email: user.email,
       role: user.role,
+      isVendor: !!user.isVendor,
+      isSubAccount: !!user.parentCompany,
       firstName: user.firstName,
       lastName: user.lastName,
       phone: user.phone,
       avatar: user.avatar,
       isVerified: user.isVerified,
       profileCompletion: user.getProfileCompletion(),
+      professions: user.professions || [],
       profile: user.profile,
       company: user.company,
       notificationSettings: user.notificationSettings,

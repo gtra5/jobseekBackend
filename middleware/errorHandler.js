@@ -28,13 +28,15 @@ const handleValidationError = (error) => {
  * Handle Mongoose duplicate key errors
  */
 const handleDuplicateKeyError = (error) => {
-  const field = Object.keys(error.keyPattern)[0];
-  const value = error.keyValue[field];
-  
+  // keyPattern can be missing on some driver errors, so don't assume it exists.
+  const field = Object.keys(error.keyPattern || error.keyValue || {})[0] || 'value';
+
+  // The submitted value is deliberately NOT echoed back: "email x already exists" lets anyone check
+  // whether a particular person has an account.
   return {
     statusCode: 409,
-    message: `${field} '${value}' already exists`,
-    errors: { [field]: `${field} already exists` },
+    message: `This ${field} is already in use`,
+    errors: { [field]: `This ${field} is already in use` },
   };
 };
 

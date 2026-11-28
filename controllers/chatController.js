@@ -11,6 +11,7 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
+const { encryptMessage, decryptMessage, MAX_PLAINTEXT_LENGTH } = require('../utils/messageEncryption');
 
 /**
  * Resolve a Conversation and ensure the requesting user is a participant.
@@ -85,7 +86,12 @@ const getMyConversations = asyncHandler(async (req, res) => {
       job: conv.job,
       participants: conv.participants,
       other: other || null,
-      lastMessage: conv.lastMessage,
+      // .toObject() keeps every field Mongoose would otherwise serialize
+      // (id shape, sender ref, etc.) exactly as before — only content
+      // changes, from ciphertext to the decrypted preview text.
+      lastMessage: conv.lastMessage
+        ? { ...conv.lastMessage.toObject(), content: decryptMessage(conv.lastMessage.content) }
+        : null,
       lastMessageAt: conv.lastMessageAt || conv.updatedAt,
       unreadCount: unreadByConv[conv._id.toString()] || 0,
       updatedAt: conv.updatedAt,
@@ -187,7 +193,7 @@ const getMessages = asyncHandler(async (req, res) => {
     id: m._id,
     conversation: m.conversation,
     sender: m.sender,
-    content: m.content,
+    content: decryptMessage(m.content),
     readBy: m.readBy,
     readAt: m.readAt,
     createdAt: m.createdAt,
@@ -215,6 +221,10 @@ const sendMessage = asyncHandler(async (req, res) => {
   if (!content || !content.trim()) {
     return ApiResponse.badRequest(res, 'Message content is required');
   }
+  const plaintext = content.trim();
+  if (plaintext.length > MAX_PLAINTEXT_LENGTH) {
+    return ApiResponse.badRequest(res, `Message cannot exceed ${MAX_PLAINTEXT_LENGTH} characters`);
+  }
 
   const conversation = await getOwnedConversation(conversationId, userId);
   if (!conversation) {
@@ -227,7 +237,7 @@ const sendMessage = asyncHandler(async (req, res) => {
   const message = await Message.create({
     conversation: conversationId,
     sender: userId,
-    content: content.trim(),
+    content: encryptMessage(plaintext),
     readBy: [userId],
   });
 
@@ -241,7 +251,9 @@ const sendMessage = asyncHandler(async (req, res) => {
     id: message._id,
     conversation: message.conversation,
     sender: message.sender,
-    content: message.content,
+    // The sender already has their own plaintext right here — no need to
+    // decrypt what was just encrypted a few lines up.
+    content: plaintext,
     readBy: message.readBy,
     createdAt: message.createdAt,
   };
@@ -268,7 +280,7 @@ const sendMessage = asyncHandler(async (req, res) => {
       recipient: participantId,
       type: 'message',
       title: `New message from ${senderName}`,
-      message: content.trim().slice(0, 140),
+      message: plaintext.slice(0, 140),
       relatedEntity: { type: 'message', id: message._id },
       actionUrl: `/chat?conversation=${conversationId}`,
       data: { conversationId },

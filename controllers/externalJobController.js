@@ -8,6 +8,7 @@ const ApiResponse = require('../utils/apiResponse');
 const {
   aggregateJobs,
   getAllJobs,
+  findExternalJob,
   getRemotiveCategories,
   getSourceStatus,
 } = require('../services/jobSourcingService');
@@ -183,6 +184,22 @@ const getAllExternalJobs = asyncHandler(async (req, res) => {
 });
 
 /**
+ * GET /api/external-jobs/job?id=...&source=...
+ * Get ONE external job by id, independent of any list/page/filter.
+ */
+const getExternalJobById = asyncHandler(async (req, res) => {
+  const { id, source } = req.query;
+  if (!id) return ApiResponse.badRequest(res, 'Job id is required');
+
+  const job = await findExternalJob(String(id), source);
+  if (!job) {
+    return ApiResponse.notFound(res, 'This listing is no longer available');
+  }
+
+  return ApiResponse.success(res, 200, 'External job retrieved successfully', { job });
+});
+
+/**
  * GET /api/external-jobs/:source
  * Get jobs from a specific external source
  */
@@ -267,6 +284,7 @@ const getAvailableSources = asyncHandler(async (req, res) => {
 module.exports = {
   aggregateExternalJobs,
   getAllExternalJobs,
+  getExternalJobById,
   getJobsBySource,
   getExternalCategories,
   getAvailableSources,

@@ -1,27 +1,16 @@
 /**
  * Storage Service
- * Handles file uploads to AWS S3 or Cloudflare R2 using @aws-sdk/client-s3
+ * File helpers for Cloudflare R2 (shares the client from config/storage)
  */
 
-const { S3Client, PutObjectCommand, GetObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { GetObjectCommand, PutObjectCommand, DeleteObjectCommand } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
-const logger = require('../utils/logger');
-
-// Initialize S3/R2 client
-const s3Client = new S3Client({
-  region: process.env.AWS_REGION || 'auto',
-  endpoint: process.env.S3_ENDPOINT || undefined, // For Cloudflare R2
-  credentials: {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  },
-  forcePathStyle: process.env.S3_FORCE_PATH_STYLE === 'true', // Required for some S3-compatible services
-});
-
-const BUCKET_NAME = process.env.S3_BUCKET_NAME || 'jobseek-uploads';
+// utils/logger exports { logger, logAuthEvent, ... } — take the logger out of it.
+const { logger } = require('../utils/logger');
+const { s3Client, BUCKET_NAME, publicUrlFor } = require('../config/storage');
 
 /**
- * Upload file to S3/R2
+ * Upload file to R2
  * @param {Buffer} fileBuffer - File buffer from multer memory storage
  * @param {string} key - File key/path in bucket
  * @param {string} contentType - MIME type of the file
@@ -40,15 +29,15 @@ const uploadFile = async (fileBuffer, key, contentType, folder = 'uploads') => {
     });
 
     await s3Client.send(command);
-    
+
     logger.info(`File uploaded successfully: ${fullKey}`);
-    
+
     return {
       key: fullKey,
-      url: `${process.env.S3_PUBLIC_URL || `https://${BUCKET_NAME}.s3.amazonaws.com`}/${fullKey}`,
+      url: publicUrlFor(fullKey),
     };
   } catch (error) {
-    logger.error(`Error uploading file to S3/R2: ${error.message}`);
+    logger.error(`Error uploading file to R2: ${error.message}`);
     throw new Error('Failed to upload file to storage');
   }
 };
@@ -75,7 +64,7 @@ const getPresignedUrl = async (key, expiresIn = 3600) => {
 };
 
 /**
- * Stream file from S3/R2
+ * Stream file from R2
  * @param {string} key - File key in bucket
  * @returns {Promise<GetObjectCommand>}
  */
@@ -89,13 +78,13 @@ const getFile = async (key) => {
     const response = await s3Client.send(command);
     return response;
   } catch (error) {
-    logger.error(`Error getting file from S3/R2: ${error.message}`);
+    logger.error(`Error getting file from R2: ${error.message}`);
     throw new Error('Failed to retrieve file');
   }
 };
 
 /**
- * Delete file from S3/R2
+ * Delete file from R2
  * @param {string} key - File key in bucket
  * @returns {Promise<void>}
  */
@@ -109,13 +98,13 @@ const deleteFile = async (key) => {
     await s3Client.send(command);
     logger.info(`File deleted successfully: ${key}`);
   } catch (error) {
-    logger.error(`Error deleting file from S3/R2: ${error.message}`);
+    logger.error(`Error deleting file from R2: ${error.message}`);
     throw new Error('Failed to delete file');
   }
 };
 
 /**
- * Delete multiple files from S3/R2
+ * Delete multiple files from R2
  * @param {string[]} keys - Array of file keys to delete
  * @returns {Promise<void>}
  */
@@ -125,7 +114,7 @@ const deleteMultipleFiles = async (keys) => {
     await Promise.all(deletePromises);
     logger.info(`Multiple files deleted successfully: ${keys.length} files`);
   } catch (error) {
-    logger.error(`Error deleting multiple files from S3/R2: ${error.message}`);
+    logger.error(`Error deleting multiple files from R2: ${error.message}`);
     throw new Error('Failed to delete multiple files');
   }
 };

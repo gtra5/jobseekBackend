@@ -14,6 +14,13 @@ const Assessment = require('./Assessment');
 const AssessmentResult = require('./AssessmentResult');
 const Conversation = require('./Conversation');
 const Message = require('./Message');
+const Report = require('./Report');
+const Wallet = require('./Wallet');
+const Transaction = require('./Transaction');
+const BankAccount = require('./BankAccount');
+const AuditLog = require('./AuditLog');
+const ResumeUnlock = require('./ResumeUnlock');
+const CandidateSubmission = require('./CandidateSubmission');
 const { seedAssessments } = require('./seedAssessment');
 
 module.exports = {
@@ -27,5 +34,12 @@ module.exports = {
   AssessmentResult,
   Conversation,
   Message,
+  Report,
+  Wallet,
+  Transaction,
+  BankAccount,
+  AuditLog,
+  ResumeUnlock,
+  CandidateSubmission,
   seedAssessments,
 };

@@ -71,31 +71,37 @@ class OTPService {
       }
 
       const subjects = {
-        registration:       'JobSeek – Your Registration Code',
-        login:              'JobSeek – Your Login Code',
-        password_reset:     'JobSeek – Your Password Reset Code',
-        email_verification: 'JobSeek – Verify Your Email',
+        registration:       'voraq – Your Registration Code',
+        login:              'voraq – Your Sign-In Code',
+        password_reset:     'voraq – Your Password Reset Code',
+        email_verification: 'voraq – Verify Your Email',
       };
 
-      const subject = subjects[purpose] || 'JobSeek – Your Verification Code';
+      const subject = subjects[purpose] || 'voraq – Your Verification Code';
 
+      // Same brand color (#8332c4) and navy header band as every other
+      // email in services/emailService.js, so this — the one email every
+      // user actually receives most often — doesn't look like it came
+      // from a different, unrelated product.
       const html = `
-        <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:32px;
-                    background:#0f0f1a;color:#fff;border-radius:12px;">
-          <h2 style="color:#6857F6;margin-bottom:8px;">JobSeek</h2>
-          <p style="color:#ccc;margin-bottom:24px;">
-            Use the code below to complete your ${purpose.replace(/_/g, ' ')}.
-            It expires in <strong>10 minutes</strong>.
-          </p>
-          <div style="background:#1a1a2e;border:1px solid #6857F6;border-radius:8px;
-                      padding:24px;text-align:center;">
-            <span style="font-size:36px;font-weight:700;letter-spacing:12px;
-                         color:#A549E2;">${otp}</span>
+        <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;max-width:480px;margin:0 auto;
+                    background:#ffffff;border-radius:16px;border:1px solid #e9e3f3;overflow:hidden;">
+          <div style="background:#12203b;padding:20px 28px;">
+            <span style="color:#fff;font-size:18px;font-weight:700;letter-spacing:-0.02em;">voraq</span>
           </div>
-          <p style="color:#666;font-size:12px;margin-top:24px;">
-            If you didn't request this, you can safely ignore this email.
-            Never share this code with anyone.
-          </p>
+          <div style="padding:28px;">
+            <p style="color:#433a52;font-size:15px;line-height:1.6;margin:0 0 20px;">
+              Use the code below to complete your ${purpose.replace(/_/g, ' ')}.
+              It expires in <strong>10 minutes</strong>.
+            </p>
+            <div style="background:#f6f1fb;border-radius:12px;padding:20px;text-align:center;margin-bottom:20px;">
+              <span style="font-size:32px;font-weight:700;letter-spacing:8px;color:#8332c4;">${otp}</span>
+            </div>
+            <p style="color:#8b8399;font-size:12px;margin:0;">
+              If you didn't request this, you can safely ignore this email.
+              Never share this code with anyone.
+            </p>
+          </div>
         </div>
       `;
 

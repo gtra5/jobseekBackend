@@ -9,6 +9,7 @@ const { Job, Application } = require('../models');
 const PROFESSIONS = require('../constants/professions');
 // Alias the imported service function to avoid naming conflicts with the controller
 const { getAllJobs: fetchExternalJobs } = require('../services/jobSourcingService');
+const { notifyMatchingJobSeekers } = require('../services/jobAlertService');
 
 /**
  * POST /api/jobs
@@ -47,6 +48,15 @@ const createJob = asyncHandler(async (req, res) => {
     educationLevel,
     applicationDeadline,
   });
+
+  // Fire-and-forget: a job posting with many profession-followers could
+  // mean dozens of emails to send. The employer's "job created" response
+  // must not wait on that — notifyMatchingJobSeekers has its own internal
+  // error handling, so a failure here only logs, it never surfaces to
+  // this request.
+  notifyMatchingJobSeekers({ ...job.toObject(), companyName: req.user?.company?.name }).catch((err) =>
+    console.error('Job alert trigger failed:', err.message),
+  );
 
   return ApiResponse.created(res, 'Job created successfully', { job });
 });

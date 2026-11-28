@@ -1,0 +1,80 @@
+jest.mock('../models/User');
+jest.mock('../models/OTP');
+jest.mock('../models/RefreshToken');
+jest.mock('../services/otpService');
+jest.mock('../services/emailService');
+jest.mock('../utils/logger', () => ({ logAuthEvent: { loginFailure: jest.fn(), loginSuccess: jest.fn() }, error: jest.fn(), info: jest.fn() }));
+
+const User = require('../models/User');
+const otpService = require('../services/otpService');
+const { login } = require('../controllers/authController');
+
+const findUserWithPassword = (user) => {
+  User.findOne = jest.fn(() => ({ select: jest.fn().mockResolvedValue(user) }));
+};
+const makeUser = (over = {}) => ({
+  _id: 'u1', email: 'a@test.com', isActive: true, isDeleted: false,
+  comparePassword: jest.fn().mockResolvedValue(true), ...over,
+});
+// asyncHandler doesn't return the handler's promise, so wait for the response.
+const callLogin = (body = { email: 'a@test.com', password: 'pw' }) => new Promise((resolve) => {
+  const res = {
+    statusCode: null,
+    body: null,
+    status(c) { this.statusCode = c; return this; },
+    json(b) { this.body = b; resolve(this); return this; },
+  };
+  login({ body, ip: '1.1.1.1', headers: {} }, res, (e) => { res.error = e; resolve(res); });
+});
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  otpService.persistAndSendOTP = jest.fn().mockResolvedValue();
+});
+
+describe('login for suspended accounts', () => {
+  test('a suspended account with the WRONG password learns nothing — same message as any bad login', async () => {
+    findUserWithPassword(makeUser({ isActive: false, suspendedAt: new Date(), comparePassword: jest.fn().mockResolvedValue(false) }));
+    const res = await callLogin();
+    expect(res.statusCode).toBe(401);
+    expect(res.body.message).toBe('Invalid email or password');
+    expect(res.body.message).not.toMatch(/suspend/i);
+  });
+
+  test('an unknown email gets that exact same answer (so suspended vs. missing can\'t be told apart)', async () => {
+    findUserWithPassword(null);
+    const res = await callLogin();
+    expect(res.statusCode).toBe(401);
+    expect(res.body.message).toBe('Invalid email or password');
+  });
+
+  test('a suspended account with the RIGHT password is told clearly, with a 403 and no code sent', async () => {
+    findUserWithPassword(makeUser({ isActive: false, suspendedAt: new Date() }));
+    const res = await callLogin();
+    expect(res.statusCode).toBe(403);
+    expect(res.body.message).toMatch(/suspended/i);
+    expect(res.body.message).toMatch(/contact support/i);
+    expect(otpService.persistAndSendOTP).not.toHaveBeenCalled();
+  });
+
+  test('the suspension message does not reveal the admin\'s reason', async () => {
+    findUserWithPassword(makeUser({ isActive: false, suspendedAt: new Date(), suspensionReason: 'matched scam keyword rules' }));
+    const res = await callLogin();
+    expect(res.body.message).not.toMatch(/keyword|scam/i);
+  });
+
+  test('a deleted account with the right password is refused', async () => {
+    findUserWithPassword(makeUser({ isDeleted: true }));
+    const res = await callLogin();
+    expect(res.statusCode).toBe(403);
+    expect(otpService.persistAndSendOTP).not.toHaveBeenCalled();
+  });
+
+  test('a normal active account still gets its login code', async () => {
+    findUserWithPassword(makeUser());
+    const res = await callLogin();
+    expect(res.statusCode).toBe(200);
+    expect(res.body.data.requiresOtp).toBe(true);
+    expect(otpService.persistAndSendOTP).toHaveBeenCalledWith('a@test.com', 'login', '1.1.1.1');
+  });
+});

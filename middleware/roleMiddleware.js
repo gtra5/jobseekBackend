@@ -26,6 +26,18 @@ const isEmployer = (req, res, next) => {
 };
 
 /**
+ * Allow only vendor (recruiter agency) accounts. Vendors are employer accounts
+ * with isVendor set by an admin, so this also requires the employer role.
+ * Client sub-accounts a vendor created are never vendors themselves.
+ */
+const isVendor = (req, res, next) => {
+  if (req.userRole !== 'employer' || !req.user?.isVendor) {
+    return ApiResponse.forbidden(res, 'Access denied. Vendor accounts only.');
+  }
+  next();
+};
+
+/**
  * Allow only admins
  */
 const isAdmin = (req, res, next) => {
@@ -97,6 +109,7 @@ const isOwnerOrAdmin = (getResourceOwnerId) => {
 module.exports = {
   isJobSeeker,
   isEmployer,
+  isVendor,
   isAdmin,
   isJobSeekerOrEmployer,
   isEmployerOrAdmin,

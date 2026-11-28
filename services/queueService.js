@@ -16,7 +16,8 @@
 const { Queue, Worker } = require('bullmq');
 const IORedis = require('ioredis');
 const { sendEmail, sendOTPEmail, sendApplicationStatusEmail, sendInterviewEmail } = require('./emailService');
-const logger = require('../utils/logger');
+// utils/logger exports { logger, logAuthEvent, ... } — take the logger out of it.
+const { logger } = require('../utils/logger');
 
 // Redis connection configuration
 const redisConfig = {

@@ -38,12 +38,13 @@ const getFileFilter = (type) => {
  * this stack, so it is no longer used).
  */
 const uploadToMemory = (type) => {
-  const limit = type === 'resume' ? 20 * 1024 * 1024 : 5 * 1024 * 1024;
+  // Files are held in memory while they upload, so keep the limit modest: a few uploads at once must not exhaust a small server.
+  const limit = 5 * 1024 * 1024;
   return multer({
     storage: memoryStorage,
     fileFilter: getFileFilter(type),
     limits: {
-      fileSize: limit, // resumes up to 20MB, images 5MB
+      fileSize: limit, // 5MB for résumés and images
     },
   });
 };

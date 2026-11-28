@@ -7,6 +7,7 @@ const { validationResult, body, param, query } = require('express-validator');
 const ApiResponse = require('../utils/apiResponse');
 const { validateEmail, validatePassword, validateName } = require('../utils/validators');
 const PROFESSIONS = require('../constants/professions');
+const { REPORT_REASONS, REPORT_STATUSES } = require('../models/Report');
 
 /**
  * Middleware to check validation results
@@ -381,10 +382,69 @@ const applicationValidators = {
   ],
 };
 
+/**
+ * Report validation rules (reporting a user for fraud/abuse)
+ */
+const reportValidators = {
+  createReport: [
+    body('reportedUserId')
+      .notEmpty()
+      .withMessage('reportedUserId is required')
+      .isMongoId()
+      .withMessage('reportedUserId must be a valid id'),
+    body('reason')
+      .notEmpty()
+      .withMessage('A reason is required')
+      .isIn(REPORT_REASONS)
+      .withMessage(`reason must be one of: ${REPORT_REASONS.join(', ')}`),
+    body('details')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ max: 2000 })
+      .withMessage('Details cannot exceed 2000 characters'),
+    body('conversationId').optional({ checkFalsy: true }).isMongoId().withMessage('conversationId must be a valid id'),
+    body('jobId').optional({ checkFalsy: true }).isMongoId().withMessage('jobId must be a valid id'),
+    validate,
+  ],
+};
+
+/**
+ * Admin-only validation rules
+ */
+const adminValidators = {
+  reportId: [param('reportId').isMongoId().withMessage('reportId must be a valid id'), validate],
+  updateReportStatus: [
+    param('reportId').isMongoId().withMessage('reportId must be a valid id'),
+    body('status')
+      .notEmpty()
+      .withMessage('status is required')
+      .isIn(REPORT_STATUSES)
+      .withMessage(`status must be one of: ${REPORT_STATUSES.join(', ')}`),
+    body('adminNotes')
+      .optional({ checkFalsy: true })
+      .trim()
+      .isLength({ max: 2000 })
+      .withMessage('Admin notes cannot exceed 2000 characters'),
+    validate,
+  ],
+  suspendUser: [
+    param('userId').isMongoId().withMessage('userId must be a valid id'),
+    body('reason')
+      .trim()
+      .notEmpty()
+      .withMessage('A suspension reason is required')
+      .isLength({ max: 500 })
+      .withMessage('Reason cannot exceed 500 characters'),
+    validate,
+  ],
+};
+
 module.exports = {
   validate,
   commonValidators,
   authValidators,
   jobValidators,
   applicationValidators,
+  reportValidators,
+  adminValidators,
 };

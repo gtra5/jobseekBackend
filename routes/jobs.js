@@ -9,6 +9,7 @@ const jobController = require('../controllers/jobController');
 const { authenticate } = require('../middleware/authMiddleware');
 const { isEmployer } = require('../middleware/roleMiddleware');
 const { jobValidators } = require('../middleware/validateRequest');
+const { checkTierLimits } = require('../middleware/tierLimits');
 
 // Static routes must be registered before /:jobId to avoid
 // Express treating the literal segments as an ObjectId param.
@@ -53,7 +54,7 @@ router.get('/', jobValidators.searchJobs, jobController.getAllJobs);
  * @desc    Create a new job posting
  * @access  Private (Employer)
  */
-router.post('/', authenticate, isEmployer, jobValidators.createJob, jobController.createJob);
+router.post('/', authenticate, isEmployer, jobValidators.createJob, checkTierLimits('jobPost'), jobController.createJob);
 
 /**
  * @route   GET /api/jobs/:jobId

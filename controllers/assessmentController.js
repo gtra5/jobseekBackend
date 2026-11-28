@@ -210,10 +210,15 @@ const getMyResults = asyncHandler(async (req, res) => {
 
 /**
  * GET /api/assessments/search?skill=&q=
- * Public. Search freelancers by verified skill, ranked by score.
+ * Employers/admins only. Search freelancers by verified skill, ranked by score.
  */
 const searchFreelancers = asyncHandler(async (req, res) => {
-  const { skill, q } = req.query;
+  const { skill } = req.query;
+  // The search text goes into a database regex, so it is treated as plain text (every special character escaped)
+  // and capped in length. Otherwise a crafted pattern could error out or keep the database busy.
+  const q = typeof req.query.q === 'string'
+    ? req.query.q.trim().slice(0, 60).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    : '';
   if (skill) {
     const results = await AssessmentResult.find({
       skillCategory: skill,
