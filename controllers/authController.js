@@ -188,8 +188,8 @@ const register = asyncHandler(async (req, res) => {
 
 /**
  * Issue a full session for a user: create the refresh token record, set the
- * httpOnly cookies and send the login response. Only called once BOTH the
- * password and the login OTP have been verified.
+ * httpOnly cookies and send the login response. Only called once the
+ * password has been verified.
  */
 const issueLoginSession = async (req, res, user) => {
   user.lastLogin = new Date();
@@ -248,9 +248,9 @@ const issueLoginSession = async (req, res, user) => {
 
 /**
  * POST /api/auth/login
- * Step 1 of login: check email + password. If they are correct, email a
- * one-time code and tell the client to ask for it. NO tokens or cookies are
- * issued here — the session only starts after POST /api/auth/verify-login.
+ * Checks email + password and, if they are right (and the account is allowed in),
+ * starts the session straight away. There is no emailed code on sign-in:
+ * codes are only used when creating an account and when resetting a password.
  */
 const login = asyncHandler(async (req, res) => {
   const { email, password } = req.body;
@@ -293,48 +293,6 @@ const login = asyncHandler(async (req, res) => {
         : "This account is inactive. Please contact support.",
     );
   }
-
-  // Password is correct — send the login code to the account's own email.
-  try {
-    await otpService.persistAndSendOTP(user.email, "login", req.ip);
-  } catch (err) {
-    console.error("[login] Failed to create login OTP:", err.message);
-    return ApiResponse.badRequest(
-      res,
-      err.message || "Could not send a verification code. Please try again.",
-    );
-  }
-
-  return ApiResponse.success(
-    res,
-    200,
-    "Verification code sent. Please check your email.",
-    { requiresOtp: true, email: user.email },
-  );
-});
-
-/**
- * POST /api/auth/verify-login
- * Step 2 of login: verify the emailed code, then issue the session.
- */
-const verifyLogin = asyncHandler(async (req, res) => {
-  const { email, otp } = req.body;
-  const normalizedEmail = email.toLowerCase();
-
-  const user = await User.findOne({ email: normalizedEmail });
-  if (!user || !user.isActive || user.isDeleted) {
-    return ApiResponse.unauthorized(res, "Invalid or expired code");
-  }
-
-  let otpRecord;
-  try {
-    otpRecord = await otpService.verifyOTP(normalizedEmail, otp, "login");
-  } catch (err) {
-    return ApiResponse.badRequest(res, err.message || "Invalid or expired OTP");
-  }
-
-  // One-time use
-  await OTP.deleteOne({ _id: otpRecord._id });
 
   return issueLoginSession(req, res, user);
 });
@@ -552,7 +510,6 @@ const resendOTP = asyncHandler(async (req, res) => {
     "registration",
     "email_verification",
     "password_reset",
-    "login",
   ];
   if (!type || !validTypes.includes(type)) {
     return ApiResponse.badRequest(
@@ -670,7 +627,6 @@ module.exports = {
   preRegister,
   register,
   login,
-  verifyLogin,
   logout,
   refreshToken,
   forgotPassword,

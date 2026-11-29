@@ -5,6 +5,9 @@ jest.mock('../services/otpService');
 jest.mock('../services/emailService');
 jest.mock('../utils/logger', () => ({ logAuthEvent: { loginFailure: jest.fn(), loginSuccess: jest.fn() }, error: jest.fn(), info: jest.fn() }));
 
+process.env.JWT_SECRET = 'j'.repeat(40);
+process.env.JWT_REFRESH_SECRET = 'k'.repeat(40);
+
 const User = require('../models/User');
 const otpService = require('../services/otpService');
 const { login } = require('../controllers/authController');
@@ -13,14 +16,16 @@ const findUserWithPassword = (user) => {
   User.findOne = jest.fn(() => ({ select: jest.fn().mockResolvedValue(user) }));
 };
 const makeUser = (over = {}) => ({
-  _id: 'u1', email: 'a@test.com', isActive: true, isDeleted: false,
-  comparePassword: jest.fn().mockResolvedValue(true), ...over,
+  _id: 'u1', email: 'a@test.com', role: 'jobseeker', firstName: 'Ada', lastName: 'Obi', isActive: true, isDeleted: false,
+  comparePassword: jest.fn().mockResolvedValue(true), save: jest.fn().mockResolvedValue(), getProfileCompletion: jest.fn(() => 40), ...over,
 });
 // asyncHandler doesn't return the handler's promise, so wait for the response.
 const callLogin = (body = { email: 'a@test.com', password: 'pw' }) => new Promise((resolve) => {
   const res = {
     statusCode: null,
     body: null,
+    cookies: {},
+    cookie(name, value) { this.cookies[name] = value; return this; },
     status(c) { this.statusCode = c; return this; },
     json(b) { this.body = b; resolve(this); return this; },
   };
@@ -48,12 +53,13 @@ describe('login for suspended accounts', () => {
     expect(res.body.message).toBe('Invalid email or password');
   });
 
-  test('a suspended account with the RIGHT password is told clearly, with a 403 and no code sent', async () => {
+  test('a suspended account with the RIGHT password is told clearly, with a 403 and no session', async () => {
     findUserWithPassword(makeUser({ isActive: false, suspendedAt: new Date() }));
     const res = await callLogin();
     expect(res.statusCode).toBe(403);
     expect(res.body.message).toMatch(/suspended/i);
     expect(res.body.message).toMatch(/contact support/i);
+    expect(res.cookies).toEqual({});
     expect(otpService.persistAndSendOTP).not.toHaveBeenCalled();
   });
 
@@ -67,14 +73,26 @@ describe('login for suspended accounts', () => {
     findUserWithPassword(makeUser({ isDeleted: true }));
     const res = await callLogin();
     expect(res.statusCode).toBe(403);
+    expect(res.cookies).toEqual({});
     expect(otpService.persistAndSendOTP).not.toHaveBeenCalled();
   });
 
-  test('a normal active account still gets its login code', async () => {
+  test('a normal active account signs in straight away: a session is issued and NO code is emailed', async () => {
     findUserWithPassword(makeUser());
     const res = await callLogin();
     expect(res.statusCode).toBe(200);
-    expect(res.body.data.requiresOtp).toBe(true);
-    expect(otpService.persistAndSendOTP).toHaveBeenCalledWith('a@test.com', 'login', '1.1.1.1');
+    expect(res.body.data.accessToken).toEqual(expect.any(String));
+    expect(res.body.data.user).toMatchObject({ email: 'a@test.com', role: 'jobseeker' });
+    expect(res.body.data.requiresOtp).toBeUndefined();
+    expect(Object.keys(res.cookies).sort()).toEqual(['accessToken', 'refreshToken']);
+    expect(otpService.persistAndSendOTP).not.toHaveBeenCalled();
+  });
+
+  test('a wrong password never gets a session', async () => {
+    findUserWithPassword(makeUser({ comparePassword: jest.fn().mockResolvedValue(false) }));
+    const res = await callLogin();
+    expect(res.statusCode).toBe(401);
+    expect(res.cookies).toEqual({});
+    expect(res.body.data).toBeUndefined();
   });
 });
