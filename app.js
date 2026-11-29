@@ -140,7 +140,10 @@ const limiter = rateLimit({
   // One page of this app makes several API calls, and many people can share one IP (phone networks, campuses),
   // so 100 per 15 minutes locked real users out. 600 still stops scripts hammering the API.
   max: process.env.NODE_ENV === "development" ? 2000 : 600,
-  message: { success: false, message: "Too many requests from this IP, please try again later." },
+  message: {
+    success: false,
+    message: "Too many requests from this IP, please try again later.",
+  },
   standardHeaders: true,
   legacyHeaders: false,
   skip: skipRealtimeRoutes,
@@ -152,7 +155,10 @@ app.use("/api/", limiter);
 // (or a hundred people behind the same phone-network IP signing in correctly) never locks anyone else out,
 // while guessing passwords is still blocked: 5 wrong tries per account, 50 per IP, every 15 minutes.
 const isDev = process.env.NODE_ENV === "development";
-const tooManyLogins = { success: false, message: "Too many failed sign-in attempts. Please try again in 15 minutes." };
+const tooManyLogins = {
+  success: false,
+  message: "Too many failed sign-in attempts. Please try again in 15 minutes.",
+};
 const loginPerAccountLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 5,
@@ -161,7 +167,10 @@ const loginPerAccountLimiter = rateLimit({
   legacyHeaders: false,
   skipSuccessfulRequests: true,
   skip: () => isDev,
-  keyGenerator: (req) => `${ipKeyGenerator(req.ip || "127.0.0.1")}|${String(req.body?.email || "").toLowerCase().trim()}`,
+  keyGenerator: (req) =>
+    `${ipKeyGenerator(req.ip || "127.0.0.1")}|${String(req.body?.email || "")
+      .toLowerCase()
+      .trim()}`,
 });
 const loginPerIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -179,7 +188,11 @@ app.use("/api/auth/login", loginPerIpLimiter, loginPerAccountLimiter);
 const accountActionLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 30,
-  message: { success: false, message: "Too many attempts from this network. Please try again in 15 minutes." },
+  message: {
+    success: false,
+    message:
+      "Too many attempts from this network. Please try again in 15 minutes.",
+  },
   standardHeaders: true,
   legacyHeaders: false,
   skip: () => isDev,
