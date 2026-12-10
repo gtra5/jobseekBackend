@@ -14,7 +14,7 @@ const User = require("../models/User");
 const OTP = require("../models/OTP");
 const RefreshToken = require("../models/RefreshToken");
 const otpService = require("../services/otpService");
-const emailService = require("../services/emailService");
+const accountEmails = require("../services/accountEmails");
 
 /**
  * POST /api/auth/pre-register
@@ -142,6 +142,10 @@ const register = asyncHandler(async (req, res) => {
   // Clean up the OTP record
   await OTP.deleteOne({ _id: otpRecord._id });
 
+  // Welcome the new user. Not awaited on purpose: sending can take a few seconds, and a mail problem must never
+  // stop someone from getting into their new account (accountEmails logs a failure and never throws).
+  accountEmails.sendWelcome(user);
+
   // Issue tokens
   const accessToken = generateAccessToken({ id: user._id, role: user.role });
   const refreshToken = generateRefreshToken({ id: user._id });
@@ -229,6 +233,10 @@ const issueLoginSession = async (req, res, user) => {
     req.ip,
     req.headers["user-agent"],
   );
+
+  // Tell the owner about this sign-in so they can spot one that wasn't them. Not awaited (and it never throws),
+  // so a mail problem can't slow down or break signing in.
+  accountEmails.sendSignInAlert(user, req);
 
   return ApiResponse.success(res, 200, "Login successful", {
     accessToken,

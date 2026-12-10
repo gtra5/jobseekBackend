@@ -106,7 +106,7 @@ class OTPService {
       `;
 
       const info = await transporter.sendMail({
-        from: `"JobSeek" <${process.env.EMAIL_USER}>`,
+        from: process.env.EMAIL_FROM || `"voraq" <${process.env.EMAIL_USER}>`,
         to: email,           // ← always the user's own email, never hardcoded
         subject,
         html,

@@ -10,6 +10,7 @@ const PROFESSIONS = require('../constants/professions');
 // Alias the imported service function to avoid naming conflicts with the controller
 const { getAllJobs: fetchExternalJobs } = require('../services/jobSourcingService');
 const { notifyMatchingJobSeekers } = require('../services/jobAlertService');
+const { parsePagination, toNonNegativeInt } = require('../utils/pagination');
 
 /**
  * POST /api/jobs
@@ -127,11 +128,12 @@ const getAllJobs = asyncHandler(async (req, res) => {
 
   // Salary range filter — build each side independently to avoid an empty
   // object match on salary.min when only maxSalary is provided
-  if (minSalary) {
-    query['salary.min'] = { $gte: parseInt(minSalary, 10) };
+  // Only real, non-negative whole numbers are used ("abc" or "-5" would otherwise break or empty the search)
+  if (toNonNegativeInt(minSalary) !== null) {
+    query['salary.min'] = { $gte: toNonNegativeInt(minSalary) };
   }
-  if (maxSalary) {
-    query['salary.max'] = { $lte: parseInt(maxSalary, 10) };
+  if (toNonNegativeInt(maxSalary) !== null) {
+    query['salary.max'] = { $lte: toNonNegativeInt(maxSalary) };
   }
 
   // Experience level filter
@@ -161,9 +163,7 @@ const getAllJobs = asyncHandler(async (req, res) => {
   sort[sortBy] = sortOrder === 'asc' ? 1 : -1;
 
   // Pagination
-  const pageNum = parseInt(page, 10) || 1;
-  const limitNum = parseInt(limit, 10) || 6;
-  const skip = Math.max(0, (pageNum - 1) * limitNum);
+  const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 6, maxLimit: 50 });
 
   const jobs = await Job.find(query)
     .populate('employer', 'firstName lastName company.name company.logo')
@@ -325,9 +325,7 @@ const getEmployerJobs = asyncHandler(async (req, res) => {
   }
 
   // Safe pagination — parseInt with explicit radix + fallback prevents NaN in skip/limit
-  const pageNum = Math.max(1, parseInt(page, 10) || 1);
-  const limitNum = Math.max(1, parseInt(limit, 10) || 10);
-  const skip = (pageNum - 1) * limitNum;
+  const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 10, maxLimit: 50 });
 
   const jobs = await Job.find(query)
     .sort({ createdAt: -1 })
@@ -382,7 +380,7 @@ const getSimilarJobs = asyncHandler(async (req, res) => {
     ],
   })
     .populate('employer', 'firstName lastName company.name company.logo')
-    .limit(parseInt(limit, 10) || 5);
+    .limit(parsePagination({ limit }, { defaultLimit: 5, maxLimit: 20 }).limit);
 
   return ApiResponse.success(res, 200, 'Similar jobs retrieved successfully', {
     jobs: similarJobs,

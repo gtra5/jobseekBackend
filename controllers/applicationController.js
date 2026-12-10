@@ -12,6 +12,7 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const emailService = require('../services/emailService');
 const { getAllJobs } = require('../services/jobSourcingService');
+const { parsePagination } = require('../utils/pagination');
 
 /**
  * Helper function to check if a string is a valid MongoDB ObjectId
@@ -181,9 +182,7 @@ const getMyApplications = asyncHandler(async (req, res) => {
     query.status = status;
   }
 
-  const pageNum = parseInt(page, 10);
-  const limitNum = parseInt(limit, 10);
-  const skip = (pageNum - 1) * limitNum;
+  const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 10, maxLimit: 100 });
 
   const applications = await Application.find(query)
     .populate({ path: 'employer', select: 'firstName lastName email company' })
@@ -450,9 +449,7 @@ const getJobApplications = asyncHandler(async (req, res) => {
     query.status = status;
   }
 
-  const pageNum = parseInt(page, 10);
-  const limitNum = parseInt(limit, 10);
-  const skip = (pageNum - 1) * limitNum;
+  const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 10, maxLimit: 100 });
 
   const applications = await Application.find(query)
     .populate('jobSeeker', 'firstName lastName email phone avatar profile')
@@ -515,9 +512,7 @@ const getEmployerApplications = asyncHandler(async (req, res) => {
     query.status = status;
   }
 
-  const pageNum = parseInt(page, 10);
-  const limitNum = parseInt(limit, 10);
-  const skip = (pageNum - 1) * limitNum;
+  const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 10, maxLimit: 100 });
 
   const applications = await Application.find(query)
     .populate('jobSeeker', 'firstName lastName email phone avatar profile')

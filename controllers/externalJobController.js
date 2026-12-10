@@ -13,6 +13,7 @@ const {
   getSourceStatus,
 } = require('../services/jobSourcingService');
 const PROFESSIONS = require('../constants/professions');
+const { toNonNegativeInt } = require('../utils/pagination');
 
 /**
  * Parse an integer and clamp it to [min, max].
@@ -43,8 +44,8 @@ const aggregateExternalJobs = asyncHandler(async (req, res) => {
     location: location || '',
     jobType: jobType || '',
     category: category || '',
-    minSalary: minSalary ? parseInt(minSalary) : null,
-    maxSalary: maxSalary ? parseInt(maxSalary) : null,
+    minSalary: toNonNegativeInt(minSalary),
+    maxSalary: toNonNegativeInt(maxSalary),
     page: clampInt(req.query.page, 1, 1000, 1),
     limit: clampInt(req.query.limit, 1, 50, 10),
     remote: req.query.remote === 'true',
@@ -101,8 +102,8 @@ const getAllExternalJobs = asyncHandler(async (req, res) => {
     location: location || '',
     jobType: jobType || '',
     category: category || '',
-    minSalary: minSalary ? parseInt(minSalary) : null,
-    maxSalary: maxSalary ? parseInt(maxSalary) : null,
+    minSalary: toNonNegativeInt(minSalary),
+    maxSalary: toNonNegativeInt(maxSalary),
     page: clampInt(req.query.page, 1, 1000, 1),
     limit: clampInt(req.query.limit, 1, 50, 10),
     remote: req.query.remote === 'true',

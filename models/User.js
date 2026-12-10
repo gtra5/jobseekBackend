@@ -130,8 +130,8 @@ const userSchema = new mongoose.Schema(
       ],
       preferredLocations: [String],
       expectedSalary: {
-        min: Number,
-        max: Number,
+        min: { type: Number, min: [0, 'Salary cannot be negative'] },
+        max: { type: Number, min: [0, 'Salary cannot be negative'] },
         currency: { type: String, default: 'USD' },
       },
       portfolioUrl: String,

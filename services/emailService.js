@@ -32,6 +32,10 @@ const createTransporter = () => {
       user: process.env.EMAIL_USER,
       pass: process.env.EMAIL_PASS,
     },
+    // Give up quickly if the mail server doesn't answer, instead of waiting minutes (nodemailer's default).
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 20000,
   });
 };
 
@@ -71,7 +75,7 @@ const sendEmail = async (options) => {
       to: options.to,
       subject: sanitizeHeader(options.subject),
       html: options.html,
-      text: options.text ? sanitizeHeader(options.text) : undefined,
+      text: typeof options.text === 'string' ? options.text : undefined, // a body, so line breaks stay
     };
 
     const info = await transporter.sendMail(mailOptions);
@@ -177,6 +181,20 @@ const wrapEmail = ({ title, preheader = '', bodyHtml }) => `
         letter-spacing: 0.04em;
         margin-bottom: 2px;
       }
+      .steps { margin: 0 0 20px; padding-left: 20px; }
+      .steps li { font-size: 15px; line-height: 1.6; color: #433a52; margin-bottom: 8px; }
+      .steps a { color: ${BRAND_COLOR}; font-weight: 600; text-decoration: none; }
+      .notice {
+        background: #fff7ed;
+        border: 1px solid #fed7aa;
+        border-radius: 12px;
+        padding: 14px 18px;
+        margin: 20px 0;
+        font-size: 14px;
+        line-height: 1.6;
+        color: #7c2d12;
+      }
+      .muted { font-size: 13px; color: #8b8399; }
       .footer { padding: 24px 32px; text-align: center; }
       .footer p { font-size: 12px; color: #8b8399; margin: 4px 0; }
     </style>
@@ -229,23 +247,130 @@ const sendOTPEmail = async (email, otp, type) => {
 };
 
 /**
- * Send welcome email
+ * Welcome email, sent once when an account is created.
  * @param {string} email - Recipient email
- * @param {string} name - Recipient name
+ * @param {string} name - Recipient first name
+ * @param {string} [role] - 'jobseeker' | 'employer' (decides which first steps are suggested)
  */
-const sendWelcomeEmail = async (email, name) => {
+const sendWelcomeEmail = async (email, name, role) => {
   const safeName = escapeHtml(name || 'there');
+  const isEmployer = role === 'employer';
+
+  const steps = isEmployer
+    ? [
+        { text: 'Add your company details', path: '/profile/settings', link: 'Open profile settings' },
+        { text: 'Post your first job', path: '/jobs/post', link: 'Post a job' },
+        { text: 'Review applicants and message the ones you like', path: '/dashboard/employer', link: 'Open your dashboard' },
+      ]
+    : [
+        { text: 'Add your headline and skills, so we can match you to the right roles', path: '/profile/settings', link: 'Complete your profile' },
+        { text: 'Upload your résumé, so employers can see it when you apply', path: '/profile/settings', link: 'Upload a résumé' },
+        { text: 'Browse jobs and apply', path: '/jobs', link: 'Browse jobs' },
+      ];
+
+  const dashboardUrl = `${FRONTEND_URL}${isEmployer ? '/dashboard/employer' : '/dashboard'}`;
+  const intro = isEmployer
+    ? 'Your employer account is ready. voraq helps you reach the right candidates, review applications in one place, and message people directly.'
+    : 'Your account is ready. voraq helps you discover roles that match what you are actually looking for, track every application in one place, and message employers directly.';
+
   const bodyHtml = `
     <h1>Welcome to voraq, ${safeName}!</h1>
-    <p>We're glad you're here. voraq helps you discover roles that match what you're actually looking for, track every application in one place, and message employers directly.</p>
+    <p>${intro}</p>
+    <p><strong>Here is a good way to start:</strong></p>
+    <ol class="steps">
+      ${steps.map((step) => `<li>${escapeHtml(step.text)} &mdash; <a href="${FRONTEND_URL}${step.path}">${escapeHtml(step.link)}</a></li>`).join('\n      ')}
+    </ol>
     <p style="text-align:center; margin-top: 24px;">
-      <a href="${FRONTEND_URL}/dashboard" class="button">Go to your dashboard</a>
+      <a href="${dashboardUrl}" class="button">Go to your dashboard</a>
     </p>
+    <p class="muted">Questions? Read our <a href="${FRONTEND_URL}/faq" style="color:${BRAND_COLOR};">FAQ</a> or <a href="${FRONTEND_URL}/contact" style="color:${BRAND_COLOR};">contact us</a>. We are happy to help.</p>
   `;
+
+  const text = [
+    `Welcome to voraq, ${name || 'there'}!`,
+    '',
+    intro,
+    '',
+    'Here is a good way to start:',
+    ...steps.map((step, i) => `${i + 1}. ${step.text}: ${FRONTEND_URL}${step.path}`),
+    '',
+    `Go to your dashboard: ${dashboardUrl}`,
+    '',
+    `Questions? ${FRONTEND_URL}/faq`,
+  ].join('\n');
+
   await sendEmail({
     to: email,
     subject: `Welcome to ${BRAND_NAME}`,
-    html: wrapEmail({ title: 'Welcome to voraq', preheader: 'Your account is ready.', bodyHtml }),
+    html: wrapEmail({ title: 'Welcome to voraq', preheader: 'Your account is ready. Here is how to get started.', bodyHtml }),
+    text,
+  });
+};
+
+// "Sat 5 Dec 2026, 14:32 UTC". The time zone is always stated, so nobody has to guess.
+const formatWhen = (value) => {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return 'just now';
+  return `${date.toLocaleString('en-GB', {
+    timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: false,
+  })} UTC`;
+};
+
+/**
+ * Security alert, sent after a successful sign-in so the owner can spot a sign-in that was not them.
+ * Nothing secret goes in here (no tokens, no password), only what is needed to recognise the sign-in.
+ * @param {string} email - The account's email
+ * @param {string} name - First name
+ * @param {{when?: Date, ip?: string, device?: string}} details
+ */
+const sendLoginAlertEmail = async (email, name, { when, ip, device } = {}) => {
+  const safeName = escapeHtml(name || 'there');
+  const whenText = formatWhen(when);
+  const deviceText = device || 'an unknown device';
+  const ipText = ip || 'unknown';
+  const resetUrl = `${FRONTEND_URL}/auth/forgot-password`;
+
+  const bodyHtml = `
+    <h1>New sign-in to your account</h1>
+    <p>Hi ${safeName}, someone just signed in to your voraq account. Here are the details:</p>
+    <div class="details-card">
+      <p><span class="label">When</span>${escapeHtml(whenText)}</p>
+      <p><span class="label">Device</span>${escapeHtml(deviceText)}</p>
+      <p><span class="label">IP address</span>${escapeHtml(ipText)}</p>
+    </div>
+    <p><strong>Was this you?</strong> Then you do not need to do anything.</p>
+    <div class="notice">
+      <strong>Not you?</strong> Someone else may know your password. Reset it right away. This signs out every device that is signed in to your account.
+    </div>
+    <p style="text-align:center; margin-top: 24px;">
+      <a href="${resetUrl}" class="button">This wasn't me &mdash; reset my password</a>
+    </p>
+    <p class="muted">We email you every time your account is signed in to, to help keep it safe. voraq will never ask for your password by email.</p>
+  `;
+
+  const text = [
+    'New sign-in to your voraq account',
+    '',
+    `Hi ${name || 'there'}, someone just signed in to your account.`,
+    '',
+    `When: ${whenText}`,
+    `Device: ${deviceText}`,
+    `IP address: ${ipText}`,
+    '',
+    'Was this you? Then you do not need to do anything.',
+    '',
+    `Not you? Reset your password right away: ${resetUrl}`,
+    'This signs out every device that is signed in to your account.',
+    '',
+    'voraq will never ask for your password by email.',
+  ].join('\n');
+
+  await sendEmail({
+    to: email,
+    subject: `${BRAND_NAME} — New sign-in to your account`,
+    html: wrapEmail({ title: 'New sign-in to your account', preheader: `Signed in from ${deviceText}. Was this you?`, bodyHtml }),
+    text,
   });
 };
 
@@ -462,6 +587,7 @@ module.exports = {
   sendEmail,
   sendOTPEmail,
   sendWelcomeEmail,
+  sendLoginAlertEmail,
   sendJobAlertEmail,
   sendNewApplicationEmail,
   sendApplicationStatusEmail,

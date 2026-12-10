@@ -6,6 +6,7 @@
 const asyncHandler = require('../utils/asyncHandler');
 const ApiResponse = require('../utils/apiResponse');
 const Notification = require('../models/Notification');
+const { parsePagination } = require('../utils/pagination');
 
 /**
  * GET /api/notifications
@@ -26,9 +27,7 @@ const getNotifications = asyncHandler(async (req, res) => {
     { expiresAt: null },
   ];
 
-  const pageNum = parseInt(page);
-  const limitNum = parseInt(limit);
-  const skip = (pageNum - 1) * limitNum;
+  const { page: pageNum, limit: limitNum, skip } = parsePagination({ page, limit }, { defaultLimit: 20, maxLimit: 100 });
 
   const notifications = await Notification.find(query)
     .sort({ createdAt: -1 })

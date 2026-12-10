@@ -117,7 +117,8 @@ const fulfillTransaction = async (reference, provider = {}) => {
     if (tx.status === 'completed') return { status: 'already_completed', transaction: tx };
     if (!['pending', 'processing'].includes(tx.status)) return { status: 'ignored', transaction: tx };
 
-    if (provider.amount != null && (provider.amount !== tx.amount || provider.currency !== tx.currency)) {
+    // The gateway must state what was paid, and it must equal what we recorded. A missing amount is NOT a pass.
+    if (provider.amount !== tx.amount || provider.currency !== tx.currency) {
       await Transaction.updateOne(
         { _id: tx._id, status: { $in: ['pending', 'processing'] } },
         { $set: { status: 'failed', metadata: { ...tx.metadata, mismatch: { expected: [tx.amount, tx.currency], got: [provider.amount, provider.currency] } } } },

@@ -3,6 +3,7 @@ jest.mock('../models/OTP');
 jest.mock('../models/RefreshToken');
 jest.mock('../services/otpService');
 jest.mock('../services/emailService');
+jest.mock('../services/accountEmails');
 jest.mock('../utils/logger', () => ({ logAuthEvent: { loginFailure: jest.fn(), loginSuccess: jest.fn() }, error: jest.fn(), info: jest.fn() }));
 
 process.env.JWT_SECRET = 'j'.repeat(40);
@@ -10,6 +11,7 @@ process.env.JWT_REFRESH_SECRET = 'k'.repeat(40);
 
 const User = require('../models/User');
 const otpService = require('../services/otpService');
+const accountEmails = require('../services/accountEmails');
 const { login } = require('../controllers/authController');
 
 const findUserWithPassword = (user) => {
@@ -86,6 +88,9 @@ describe('login for suspended accounts', () => {
     expect(res.body.data.requiresOtp).toBeUndefined();
     expect(Object.keys(res.cookies).sort()).toEqual(['accessToken', 'refreshToken']);
     expect(otpService.persistAndSendOTP).not.toHaveBeenCalled();
+    // The owner is told about this sign-in, exactly once.
+    expect(accountEmails.sendSignInAlert).toHaveBeenCalledTimes(1);
+    expect(accountEmails.sendSignInAlert.mock.calls[0][0]).toMatchObject({ email: 'a@test.com' });
   });
 
   test('a wrong password never gets a session', async () => {
@@ -94,5 +99,6 @@ describe('login for suspended accounts', () => {
     expect(res.statusCode).toBe(401);
     expect(res.cookies).toEqual({});
     expect(res.body.data).toBeUndefined();
+    expect(accountEmails.sendSignInAlert).not.toHaveBeenCalled(); // no sign-in happened, so no alert
   });
 });
